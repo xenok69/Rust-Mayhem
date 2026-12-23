@@ -7,6 +7,8 @@ use rust_mayhem::config::{Config, ROBUX_CRATES};
 use rust_mayhem::discord::{self, Discord};
 use rust_mayhem::hud::Pin;
 use rust_mayhem::input::{self, Hotkey, Stop};
+use rust_mayhem::language_pack::{self, Progress};
+use rust_mayhem::ocr::Ocr;
 use rust_mayhem::route;
 use rust_mayhem::window::{self, GameWindow};
 use serde::Serialize;
@@ -37,6 +39,26 @@ struct App {
     run: Mutex<Option<Run>>,
     /// Whether the overlay is open or opening, and not closing.
     overlay_open: AtomicBool,
+    /// `None` until an installation was started.
+    language_pack: Mutex<Option<LanguagePack>>,
+}
+
+/// How it stands with the language pack that the macro needs to read the game.
+#[derive(Clone, Serialize)]
+#[serde(tag = "state", rename_all = "lowercase")]
+enum LanguagePack {
+    Installed,
+    Missing,
+    /// Windows is asking the player for permission.
+    Asking,
+    Installing {
+        percent: u8,
+    },
+    /// Installed, but it only works after a restart.
+    Restart,
+    Failed {
+        reason: String,
+    },
 }
 
 struct Run {
@@ -52,6 +74,7 @@ struct Status {
     route_exists: bool,
     /// Listed, but never bought.
     robux_crates: &'static [&'static str],
+    language_pack: LanguagePack,
 }
 
 #[derive(Serialize)]
@@ -76,6 +99,15 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl App {
+    fn language_pack(&self) -> LanguagePack {
+        match &*lock(&self.language_pack) {
+            Some(state @ (LanguagePack::Asking | LanguagePack::Installing { .. })) => state.clone(),
+            // The player may also have installed it in the Windows settings.
+            _ if Ocr::is_available() => LanguagePack::Installed,
+            state => state.clone().unwrap_or(LanguagePack::Missing),
+        }
+    }
+
     /// The current config, read from disk the first time.
     fn config(&self) -> Result<Config, String> {
         let mut config = lock(&self.config);
@@ -160,6 +192,7 @@ fn get_state(app: State<App>) -> Result<Status, String> {
         route_exists: route::exists(&config.crate_route),
         config,
         robux_crates: &ROBUX_CRATES,
+        language_pack: app.language_pack(),
     })
 }
 
@@ -193,6 +226,47 @@ fn scan_pins(app: State<App>) -> Result<Scan, String> {
     let pins = bot::scan_pins().map_err(readable)?;
     let config = app.edit_config(|c| c.change_goals(&c.goal_changes(&pins)))?;
     Ok(Scan { pins, config })
+}
+
+fn set_language_pack(handle: &AppHandle, state: LanguagePack) {
+    *lock(&handle.state::<App>().language_pack) = Some(state.clone());
+    let _ = handle.emit("language-pack", state);
+}
+
+/// Installs the language pack. Everything after the call shows up in the events.
+#[tauri::command(async)]
+fn install_language_pack(handle: AppHandle, app: State<App>) {
+    {
+        let mut state = lock(&app.language_pack);
+        if let Some(LanguagePack::Asking | LanguagePack::Installing { .. }) = &*state {
+            return;
+        }
+        *state = Some(LanguagePack::Asking);
+    }
+    set_language_pack(&handle, LanguagePack::Asking);
+    match language_pack::install() {
+        Ok(()) => follow_language_pack(handle),
+        Err(error) => {
+            let reason = readable(error);
+            set_language_pack(&handle, LanguagePack::Failed { reason });
+        }
+    }
+}
+
+/// Shows an installation that is going on, until it is over.
+fn follow_language_pack(handle: AppHandle) {
+    set_language_pack(&handle, LanguagePack::Installing { percent: 0 });
+    thread::spawn(move || {
+        language_pack::follow(|progress| {
+            let state = match progress {
+                Progress::Working(percent) => LanguagePack::Installing { percent },
+                Progress::Done if Ocr::is_available() => LanguagePack::Installed,
+                Progress::Done | Progress::Restart => LanguagePack::Restart,
+                Progress::Failed(reason) => LanguagePack::Failed { reason },
+            };
+            set_language_pack(&handle, state);
+        });
+    });
 }
 
 /// Sends a test message with the saved settings, whether or not Discord is switched on.
@@ -366,6 +440,7 @@ fn main() {
             scan_pins,
             test_discord,
             test_screenshot,
+            install_language_pack,
             start,
             pause,
             stop
@@ -376,6 +451,10 @@ fn main() {
                 overlay.set_ignore_cursor_events(true)?;
             }
             listen_for_hotkeys(app.handle().clone());
+            // The app may have been closed and opened again during an installation.
+            if language_pack::is_installing() {
+                follow_language_pack(app.handle().clone());
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -388,7 +467,15 @@ fn main() {
         .expect("the window could not be created")
         .run(|handle, event| {
             if let RunEvent::Exit = event {
-                stop_before_exit(&handle.state::<App>());
+                let app = handle.state::<App>();
+                stop_before_exit(&app);
+                let installing = matches!(
+                    &*lock(&app.language_pack),
+                    Some(LanguagePack::Installing { .. })
+                );
+                if installing {
+                    let _ = language_pack::show_in_terminal();
+                }
             }
         });
 }

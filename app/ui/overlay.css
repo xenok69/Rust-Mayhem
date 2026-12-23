@@ -49,6 +49,12 @@ i { flex: none; width: 11px; height: 11px; border-radius: 3px; background: #ffa6
 .problem i { background: #ff8a7d; }
 .problem #activity { color: #ffaca2; }
 
+/* The language pack is missing, so a warning takes the place of the lantern. */
+#content:not(.limited) svg { display: none; }
+#content svg { flex: none; width: 19px; height: 19px; fill: none; stroke: #ffa63d; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.limited i { display: none; }
+.limited #activity { color: #ffc98a; }
+
 #activity { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 #visit { flex: none; padding-left: 10px; border-left: 2px solid #3b4390; color: #b9bfe9; }
 #visit span { color: #f5f4ff; font-variant-numeric: tabular-nums; }

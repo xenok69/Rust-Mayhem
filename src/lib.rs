@@ -6,6 +6,7 @@ pub mod frame;
 pub mod hud;
 pub mod idle;
 pub mod input;
+pub mod language_pack;
 pub mod lettering;
 pub mod ocr;
 pub mod parse;

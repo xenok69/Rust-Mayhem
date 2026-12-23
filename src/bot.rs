@@ -1,7 +1,7 @@
 //! The main loop: decides what to do next and does it.
 
 use crate::banner::Worker;
-use crate::config::{Config, GoalChanges};
+use crate::config::{Alert, Config, GoalChanges};
 use crate::frame::Frame;
 use crate::frame::Point;
 use crate::hud::{self, CrateOffer, CratePage, Pin, PinsPanel};
@@ -16,7 +16,8 @@ use crate::watch::{self, Claims, Picture};
 use crate::window::GameWindow;
 use anyhow::{Result, bail};
 use serde::Serialize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, sleep};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -56,6 +57,8 @@ pub struct Stats {
     pub next_crate_visit: Option<f64>,
     /// What the crate shop had for sale at the end of the last complete visit.
     pub stock: Option<Stock>,
+    /// Without the language pack nothing can be read, so all it does is hold space.
+    pub language_pack_missing: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -91,9 +94,27 @@ pub enum Event {
     CrateSeen(CrateOffer),
     UpgradeBought {
         name: String,
+        #[serde(skip)]
+        alert: Alert,
+        /// Only if there is an alert.
+        #[serde(skip)]
+        picture: Option<Picture>,
     },
     CrateBought {
         name: String,
+        #[serde(skip)]
+        alert: Alert,
+        #[serde(skip)]
+        picture: Option<Picture>,
+    },
+    /// The shop sells a crate with an alert. Once per restock.
+    CrateInStock {
+        name: String,
+        price: Option<f64>,
+        #[serde(skip)]
+        alert: Alert,
+        #[serde(skip)]
+        picture: Option<Picture>,
     },
     /// A cutscene played. What its text did not show is `None`.
     Cutscene {
@@ -209,7 +230,7 @@ fn play(
 ) -> Result<()> {
     let mut bot = Bot {
         config: config.clone(),
-        ocr: Ocr::new()?,
+        ocr: Ocr::new().ok(),
         input: Input::new(window, stop.clone()),
         claims,
         emit,
@@ -224,6 +245,7 @@ fn play(
         failures: Vec::new(),
         failure_pictures: 0,
         visit_bought: 0,
+        in_stock_until: HashMap::new(),
     };
     bot.prepare()?;
     if let Err(error) = idle::watch_mouse() {
@@ -265,7 +287,8 @@ const MISSED_LOOPS: u32 = 6;
 
 struct Bot<'a> {
     config: Config,
-    ocr: Ocr,
+    /// `None` without the language pack. It may be installed while the macro runs.
+    ocr: Option<Ocr>,
     input: Input<'a>,
     claims: &'a Claims,
     emit: &'a dyn Fn(Event),
@@ -288,6 +311,8 @@ struct Bot<'a> {
     /// Crates bought in this visit. Kept when the visit is interrupted, so that the
     /// limit per visit still holds when it starts again.
     visit_bought: u32,
+    /// Crates whose alert was sent, and when the shop restocks and may sell them anew.
+    in_stock_until: HashMap<String, Instant>,
 }
 
 impl Bot<'_> {
@@ -298,7 +323,25 @@ impl Bot<'_> {
         });
     }
 
+    /// Only what runs without the language pack may go on if this fails.
+    fn ocr(&self) -> Result<Ocr> {
+        match &self.ocr {
+            Some(ocr) => Ok(ocr.clone()),
+            None => Ocr::new(),
+        }
+    }
+
+    /// What is on screen, if there is an alert to send it with.
+    fn alert_picture(&self, alert: Alert) -> Option<Picture> {
+        if alert == Alert::Off || !self.config.discord.enabled {
+            return None;
+        }
+        let frame = self.input.window.capture().ok()?;
+        Some(Picture(Arc::new(frame.image)))
+    }
+
     fn doing(&mut self, task: Task, activity: &str) {
+        self.stats.language_pack_missing = self.ocr.is_none();
         self.stats.task = task;
         self.stats.activity = activity.into();
         self.stats.next_crate_visit = self
@@ -338,7 +381,7 @@ impl Bot<'_> {
     }
 
     fn crates_due(&self) -> bool {
-        self.next_crates.is_some_and(|t| Instant::now() >= t)
+        self.ocr.is_some() && self.next_crates.is_some_and(|t| Instant::now() >= t)
     }
 
     fn save_picture(&self) -> Option<String> {
@@ -401,6 +444,14 @@ impl Bot<'_> {
 
     fn run(&mut self) -> Result<()> {
         self.log(Level::Info, "Started");
+        if self.ocr.is_none() {
+            self.log(
+                Level::Warning,
+                "The English (US) language pack is not installed, so the macro cannot read the \
+                 game. It only holds space and notices cutscenes. Install the pack with the \
+                 button in the app, and the rest starts by itself.",
+            );
+        }
         loop {
             if self.is_done() {
                 self.log(Level::Success, "There is nothing left to do");
@@ -535,7 +586,18 @@ impl Bot<'_> {
 
     /// One decision on the main view.
     fn act(&mut self, frame: &Frame) -> Result<()> {
-        let (money, gems) = hud::wallet(&self.ocr, frame)?;
+        if self.ocr.is_none() {
+            self.ocr = Ocr::new().ok();
+            if self.ocr.is_none() {
+                self.doing(Task::Idle, "Only idling, language pack missing");
+                return self.rest();
+            }
+            self.log(
+                Level::Success,
+                "The language pack is installed now, so everything runs",
+            );
+        }
+        let (money, gems) = hud::wallet(&self.ocr()?, frame)?;
         self.stats.money = money.or(self.stats.money);
         self.stats.gems = gems.or(self.stats.gems);
 
@@ -582,7 +644,8 @@ impl Bot<'_> {
     /// The pins and where to click each one, after making sure they are showing.
     fn read_pins(&mut self) -> Result<(Vec<Pin>, Vec<Point>)> {
         let frame = self.look()?.0;
-        let (pins, points): (Vec<_>, Vec<_>) = settled_pins(&mut self.input, &self.ocr, frame)?
+        let ocr = self.ocr()?;
+        let (pins, points): (Vec<_>, Vec<_>) = settled_pins(&mut self.input, &ocr, frame)?
             .into_iter()
             .unzip();
         (self.emit)(Event::Pins(pins.clone()));
@@ -600,7 +663,11 @@ impl Bot<'_> {
     fn buy_upgrade(&mut self, pin: &Pin, point: Point, pins_before: usize) -> Result<()> {
         self.doing(Task::Upgrades, &format!("Buying {}", pin.name));
         self.input.window.focus()?;
+        let goal = self.config.goals.iter().find(|g| g.name == pin.name);
+        let alert = goal.map_or(Alert::Off, |g| g.bought);
         let mut bought = self.open_pin(point)? && self.click_centered(pin)?;
+        // Now, because the tree still shows the upgrade.
+        let picture = self.alert_picture(if bought { alert } else { Alert::Off });
         if self.look()?.1 == Screen::UpgradeTree {
             self.click_until(Button::TreeExit, Screen::World)?;
         }
@@ -617,6 +684,8 @@ impl Bot<'_> {
             self.log(Level::Success, format!("Bought {}", pin.name));
             (self.emit)(Event::UpgradeBought {
                 name: pin.name.clone(),
+                alert,
+                picture: picture.or_else(|| self.alert_picture(alert)),
             });
             self.change_goals(GoalChanges {
                 remove: vec![pin.name.clone()],
@@ -676,7 +745,7 @@ impl Bot<'_> {
         let mut seen = false;
         while Instant::now() < end {
             self.input.wait(400)?;
-            let now = tree::centered_pin(&self.ocr, &self.look()?.0, pin)?;
+            let now = tree::centered_pin(&self.ocr()?, &self.look()?.0, pin)?;
             if now && seen {
                 return Ok(true);
             }
@@ -778,6 +847,7 @@ impl Bot<'_> {
                         restock = offer.restock_seconds.or(restock);
                         self.stats.gems = offer.gems.or(self.stats.gems);
                         (self.emit)(Event::CrateSeen(offer.clone()));
+                        self.tell_in_stock(&offer);
                         let (seconds_left, left) = self.buy_crates(offer)?;
                         opening.extend(seconds_left);
                         if let Some(CrateOffer { name, price, .. }) = left {
@@ -846,7 +916,7 @@ impl Bot<'_> {
             }
         }
         if restock.is_none() {
-            restock = hud::restock_seconds(&self.ocr, &self.look_at_shop()?)?;
+            restock = hud::restock_seconds(&self.ocr()?, &self.look_at_shop()?)?;
         }
         self.click_until(Button::CrateClose, Screen::World)?;
 
@@ -970,7 +1040,7 @@ impl Bot<'_> {
 
     fn current_page(&self) -> Result<Option<(u32, u32)>> {
         for _ in 0..10 {
-            let page = hud::page_number(&self.ocr, &self.look_at_shop()?)?;
+            let page = hud::page_number(&self.ocr()?, &self.look_at_shop()?)?;
             if page.is_some() {
                 return Ok(page);
             }
@@ -985,7 +1055,7 @@ impl Bot<'_> {
         let end = Instant::now() + Duration::from_secs(5);
         let mut last = CratePage::NotReady;
         while Instant::now() < end {
-            let page = hud::crate_page(&self.ocr, &self.look_at_shop()?)?;
+            let page = hud::crate_page(&self.ocr()?, &self.look_at_shop()?)?;
             let same = match (&page, &last) {
                 // The timer and gems may tick between the two readings.
                 (CratePage::Offer(a), CratePage::Offer(b)) => {
@@ -1014,7 +1084,7 @@ impl Bot<'_> {
             let mut last = None;
             for _ in 0..8 {
                 self.input.wait(250)?;
-                let page = hud::page_number(&self.ocr, &self.look_at_shop()?)?;
+                let page = hud::page_number(&self.ocr()?, &self.look_at_shop()?)?;
                 let page = page.map(|(number, _)| number).filter(|&n| n != from);
                 // One misread number could end the visit too early.
                 if page.is_some() && page == last {
@@ -1025,6 +1095,31 @@ impl Bot<'_> {
         }
         self.log(Level::Warning, "The shop did not turn the page");
         Ok(None)
+    }
+
+    /// Sends the alert for a crate that the shop sells, unless it was already sent since
+    /// the last restock. The page has to be on screen.
+    fn tell_in_stock(&mut self, offer: &CrateOffer) {
+        let rule = self.config.crates.iter().find(|c| c.name == offer.name);
+        let alert = rule.map_or(Alert::Off, |rule| rule.in_stock);
+        if alert == Alert::Off {
+            return;
+        }
+        let now = Instant::now();
+        let told = self.in_stock_until.get(&offer.name);
+        if told.is_some_and(|until| now < *until) {
+            return;
+        }
+        let restock = offer.restock_seconds.unwrap_or(DEFAULT_RESTOCK);
+        let until = now + Duration::from_secs(restock.into());
+        self.in_stock_until.insert(offer.name.clone(), until);
+        self.log(Level::Info, format!("{} is in stock", offer.name));
+        (self.emit)(Event::CrateInStock {
+            name: offer.name.clone(),
+            price: offer.price,
+            alert,
+            picture: self.alert_picture(alert),
+        });
     }
 
     /// Buys from this page as long as the rules allow. Returns the opening time of the
@@ -1052,8 +1147,12 @@ impl Bot<'_> {
             }
             self.stats.crates_bought += 1;
             self.log(Level::Success, format!("Bought {}", offer.name));
+            let rule = self.config.crates.iter().find(|c| c.name == offer.name);
+            let alert = rule.map_or(Alert::Off, |rule| rule.bought);
             (self.emit)(Event::CrateBought {
                 name: offer.name.clone(),
+                alert,
+                picture: self.alert_picture(alert),
             });
             match after {
                 CratePage::Offer(new) => {
@@ -1063,7 +1162,7 @@ impl Bot<'_> {
                 }
                 CratePage::Opening { seconds_left, .. } => {
                     self.stats.gems =
-                        hud::shop_gems(&self.ocr, &self.look_at_shop()?)?.or(self.stats.gems);
+                        hud::shop_gems(&self.ocr()?, &self.look_at_shop()?)?.or(self.stats.gems);
                     self.doing(Task::Crates, "Checking crates");
                     return Ok((seconds_left, None));
                 }

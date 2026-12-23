@@ -130,7 +130,8 @@ fn most_common<T: Clone + PartialEq>(values: &[T]) -> Option<(T, usize)> {
 }
 
 pub struct Watcher<'a> {
-    ocr: Ocr,
+    /// `None` without the language pack. Cutscenes are then noticed by their bars alone.
+    ocr: Option<Ocr>,
     claims: &'a Claims,
     cutscene: Option<Cutscene>,
     /// The last reading of a worker. The text moves at first, so it takes two equal ones.
@@ -138,13 +139,13 @@ pub struct Watcher<'a> {
 }
 
 impl<'a> Watcher<'a> {
-    pub fn new(claims: &'a Claims) -> Result<Self> {
-        Ok(Self {
-            ocr: Ocr::new()?,
+    pub fn new(claims: &'a Claims, ocr: Option<Ocr>) -> Self {
+        Self {
+            ocr,
             claims,
             cutscene: None,
             worker: None,
-        })
+        }
     }
 
     /// Takes in one picture of the game. Returns what is certain now.
@@ -170,7 +171,8 @@ impl<'a> Watcher<'a> {
         }
         let mut certain = false;
         if !matches!(screen, Screen::CrateShop | Screen::UpgradeTree)
-            && let Some(worker) = banner::worker(&self.ocr, frame)?
+            && let Some(ocr) = &self.ocr
+            && let Some(worker) = banner::worker(ocr, frame)?
         {
             certain = self
                 .worker
@@ -217,9 +219,16 @@ impl<'a> Watcher<'a> {
             let middle = region(100.0, 200.0, 1900.0, 860.0);
             let black = frame.fraction(middle, |c| c.iter().all(|&c| c < 16));
             scene.scenes += u32::from(black < 0.98);
+            // Without the text, nothing tells which picture is the best one. The latest one
+            // that is not fading out comes close.
+            if self.ocr.is_none() && black < 0.98 && (black < 0.5 || scene.picture.is_none()) {
+                scene.picture = Some((0, picture.clone()));
+            }
         }
 
-        if let Some(text) = banner::banner(&self.ocr, frame)? {
+        if let Some(ocr) = &self.ocr
+            && let Some(text) = banner::banner(ocr, frame)?
+        {
             let another = match (&scene.told, &text.block, text.rarity) {
                 (None, ..) => false,
                 // Both have to differ, so that one misread letter is not a new block.
@@ -328,14 +337,7 @@ pub fn run(window: GameWindow, claims: &Claims, done: &AtomicBool, emit: &(dyn F
             emit(event);
         }
     };
-    let mut watcher = match Watcher::new(claims) {
-        Ok(watcher) => watcher,
-        Err(error) => {
-            let level = Level::Warning;
-            let text = format!("Not watching for cutscenes: {error:#}");
-            return emit(Event::Log { level, text });
-        }
-    };
+    let mut watcher = Watcher::new(claims, Ocr::new().ok());
     let mut last_look: Option<Instant> = None;
     while !done.load(Ordering::SeqCst) {
         let every = if claims.is_active() {
@@ -349,6 +351,10 @@ pub fn run(window: GameWindow, claims: &Claims, done: &AtomicBool, emit: &(dyn F
         }
         let now = Instant::now();
         last_look = Some(now);
+        if watcher.ocr.is_none() {
+            // It may have been installed in the meantime.
+            watcher.ocr = Ocr::new().ok();
+        }
         // Fails while the window is minimized. There is nothing to see then.
         if let Ok(events) = window.capture().and_then(|frame| watcher.see(frame, now)) {
             tell(events);

@@ -3,7 +3,7 @@
 
 use crate::banner::with_commas;
 use crate::bot::{Event, Level, Stats, Stock, Task};
-use crate::config::{DiscordConfig, PING_EVERYONE_LEAST, PING_ME_LEAST};
+use crate::config::{Alert, DiscordConfig, PING_EVERYONE_LEAST, PING_ME_LEAST};
 use crate::watch::Picture;
 use crate::window::GameWindow;
 use anyhow::{Context, Result, anyhow};
@@ -200,6 +200,34 @@ fn stock_list(stock: &Stock) -> String {
     lines.join("\n")
 }
 
+/// The player's id, if there is a real one.
+fn user_id(config: &DiscordConfig) -> Option<String> {
+    let id = Some(config.user_id.trim()).filter(|id| is_user_id(id));
+    id.map(str::to_string)
+}
+
+impl Message {
+    /// Adds what an alert has on top of a normal message.
+    fn with_alert(self, config: &DiscordConfig, alert: Alert, picture: &Option<Picture>) -> Self {
+        Self {
+            picture: picture.clone(),
+            ping_user: user_id(config).filter(|_| alert == Alert::Me),
+            ping_everyone: alert == Alert::Everyone,
+            ..self
+        }
+    }
+}
+
+/// The alert that the player set for exactly this crate or upgrade.
+fn alert_of(event: &Event) -> Alert {
+    match event {
+        Event::CrateInStock { alert, .. }
+        | Event::CrateBought { alert, .. }
+        | Event::UpgradeBought { alert, .. } => *alert,
+        _ => Alert::Off,
+    }
+}
+
 /// What to send for an event, if the player wants to know about it.
 fn message_for(config: &DiscordConfig, event: &Event) -> Option<Message> {
     match event {
@@ -207,11 +235,33 @@ fn message_for(config: &DiscordConfig, event: &Event) -> Option<Message> {
             level: Level::Warning | Level::Error,
             text,
         } if config.problems => Some(Message::new(STATUS_ORANGE, "Something went wrong", text)),
-        Event::UpgradeBought { name } if config.upgrades => {
-            Some(Message::new(UPGRADES_GREEN, "Upgrade bought", name))
+        // An alert is sent even if the messages about everything else are switched off.
+        Event::UpgradeBought {
+            name,
+            alert,
+            picture,
+        } if config.upgrades || *alert != Alert::Off => {
+            let message = Message::new(UPGRADES_GREEN, "Upgrade bought", name);
+            Some(message.with_alert(config, *alert, picture))
         }
-        Event::CrateBought { name } if config.crates => {
-            Some(Message::new(CRATES_RED, "Crate bought", crate_label(name)))
+        Event::CrateBought {
+            name,
+            alert,
+            picture,
+        } if config.crates || *alert != Alert::Off => {
+            let message = Message::new(CRATES_RED, "Crate bought", crate_label(name));
+            Some(message.with_alert(config, *alert, picture))
+        }
+        Event::CrateInStock {
+            name,
+            price,
+            alert,
+            picture,
+        } if *alert != Alert::Off => {
+            let price = price.map_or(String::new(), |p| format!(" for {} gems", short_number(p)));
+            let text = format!("{}{price}", crate_label(name));
+            let message = Message::new(CRATES_RED, format!("{name} is in stock"), text);
+            Some(message.with_alert(config, *alert, picture))
         }
         Event::Unboxed {
             crate_name,
@@ -250,12 +300,9 @@ fn message_for(config: &DiscordConfig, event: &Event) -> Option<Message> {
             };
             // The minimum holds even if someone changes config.json by hand.
             let reaches = |from: Option<u64>, least: u64| matches!((from, rarity), (Some(from), Some(r)) if *r >= from.max(least));
-            let user = Some(config.user_id.trim()).filter(|id| is_user_id(id));
             Some(Message {
                 picture: picture.clone(),
-                ping_user: user
-                    .filter(|_| reaches(config.ping_me_from, PING_ME_LEAST))
-                    .map(str::to_string),
+                ping_user: user_id(config).filter(|_| reaches(config.ping_me_from, PING_ME_LEAST)),
                 ping_everyone: reaches(config.ping_everyone_from, PING_EVERYONE_LEAST),
                 ..Message::new(PURPLE, title, text)
             })
@@ -683,13 +730,13 @@ impl Courier {
             self.problems.insert(text.clone(), Instant::now());
         }
         let bought = match event {
-            Event::CrateBought { name } => Some((Topic::Crates, name)),
-            Event::UpgradeBought { name } => Some((Topic::Upgrades, name)),
+            Event::CrateBought { name, .. } => Some((Topic::Crates, name)),
+            Event::UpgradeBought { name, .. } => Some((Topic::Upgrades, name)),
             _ => None,
         };
-        if let Some((topic, name)) = bought
-            && self.config.live_status
-        {
+        let alert = alert_of(event) != Alert::Off;
+        let listed = bought.filter(|_| self.config.live_status);
+        if let Some((topic, name)) = listed {
             let name = match topic {
                 Topic::Crates => crate_label(name),
                 _ => name.clone(),
@@ -699,8 +746,12 @@ impl Courier {
                 .bought
                 .push_front(format!("{name} <t:{}:R>", unix_time()));
             board.bought.truncate(LISTED);
-            board.loud = true;
-        } else if let Some(message) = message_for(&self.config, event) {
+            // One sound is enough, and the alert already makes it.
+            board.loud |= !alert;
+        }
+        if (listed.is_none() || alert)
+            && let Some(message) = message_for(&self.config, event)
+        {
             self.send(&message);
         }
     }
@@ -988,6 +1039,75 @@ mod tests {
         }
     }
 
+    fn crate_bought(name: &str) -> Event {
+        Event::CrateBought {
+            name: name.into(),
+            alert: Alert::Off,
+            picture: None,
+        }
+    }
+
+    fn in_stock(alert: Alert) -> Event {
+        Event::CrateInStock {
+            name: "Pandora's Crate".into(),
+            price: Some(2_500_000.0),
+            alert,
+            picture: Some(Picture(Arc::new(RgbImage::new(64, 32)))),
+        }
+    }
+
+    #[test]
+    fn an_alert_pings_whom_it_should() {
+        const ME: &str = "123456789012345678";
+        let config = DiscordConfig {
+            user_id: ME.into(),
+            crates: false,
+            ..quiet()
+        };
+        assert_eq!(message_for(&config, &in_stock(Alert::Off)), None);
+        for (alert, content, parse) in [
+            (Alert::Message, String::new(), json!([])),
+            (Alert::Me, format!("<@{ME}>"), json!([])),
+            (Alert::Everyone, "@everyone".into(), json!(["everyone"])),
+        ] {
+            let sent = message_for(&config, &in_stock(alert)).unwrap().payload();
+            assert_eq!(sent["content"], content);
+            assert_eq!(sent["allowed_mentions"]["parse"], parse);
+            let embed = &sent["embeds"][0];
+            assert_eq!(embed["title"], "Pandora's Crate is in stock");
+            assert_eq!(embed["description"], "💚 Pandora's for 2.5M gems");
+            assert_eq!(embed["image"]["url"], "attachment://screenshot.jpg");
+        }
+        // Without an id it is still sent.
+        let sent = message_for(&quiet(), &in_stock(Alert::Me)).unwrap();
+        assert_eq!(sent.payload()["content"], "");
+    }
+
+    #[test]
+    fn sends_an_alert_next_to_the_current_messages() {
+        let memory = Memory::new("alert");
+        let (url, requests) = fake_discord(vec![SENT; 4]);
+        let config = DiscordConfig {
+            live_status: true,
+            ..quiet()
+        };
+        let discord = Discord::start_at(&url, &config, &memory.0, |p| panic!("{p}"));
+        discord.event(&Event::CrateBought {
+            name: "Rare Crate".into(),
+            alert: Alert::Message,
+            picture: None,
+        });
+        discord.event(&Event::Stats(Stats::default()));
+        // Gives the end of the run nothing new to say about crates and upgrades.
+        discord.finish(None);
+        let requests = requests.join().unwrap();
+        let titles = requests_of(&requests);
+        assert_eq!(titles, ["Crate bought", "Crates", "Upgrades", "Running"]);
+        let list = json_of(&requests[1].1);
+        assert!(list.to_string().contains("🔵 Rare <t:"), "{list}");
+        assert_eq!(list["flags"], 4096, "the alert already made a sound");
+    }
+
     #[test]
     fn knows_webhook_links() {
         for good in [
@@ -1064,9 +1184,7 @@ mod tests {
 
     #[test]
     fn sends_only_what_is_switched_on() {
-        let bought = Event::CrateBought {
-            name: "Rare Crate".into(),
-        };
+        let bought = crate_bought("Rare Crate");
         assert!(message_for(&quiet(), &bought).is_some());
         let off = DiscordConfig {
             crates: false,
@@ -1170,7 +1288,7 @@ mod tests {
         };
         discord.event(&Event::Stats(stats.clone()));
         for name in ["Rare Crate", "Epic Crate"] {
-            discord.event(&Event::CrateBought { name: name.into() });
+            discord.event(&crate_bought(name));
         }
         stats.task = Task::Idle;
         discord.event(&Event::Stats(stats));
@@ -1249,9 +1367,7 @@ mod tests {
             ..Stats::default()
         };
         discord.event(&Event::Stats(stats.clone()));
-        discord.event(&Event::CrateBought {
-            name: "Rare Crate".into(),
-        });
+        discord.event(&crate_bought("Rare Crate"));
         // The countdown and the money alone are no reason for a new message.
         discord.event(&Event::Stats(Stats {
             money: Some(9_230_000.0),
@@ -1346,7 +1462,7 @@ mod tests {
         let discord = Discord::start_at(&url, &config, &memory.0, |p| panic!("{p}"));
         discord.event(&Event::Stats(Stats::default()));
         for name in ["Rare Crate", "Epic Crate"] {
-            discord.event(&Event::CrateBought { name: name.into() });
+            discord.event(&crate_bought(name));
         }
         discord.finish(None);
         assert_eq!(

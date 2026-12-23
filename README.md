@@ -53,13 +53,20 @@ Keep Roblox in front while it runs. The macro stops if you switch to another win
 2. Paste its link into the app and switch Discord on.
 3. Press **Test message** to see if it works.
 
+For a single crate or upgrade, press the robot button at the top right of **Crates** or **Upgrades**. For each crate you can choose what happens when the shop sells it and when the macro buys it, and for each upgrade what happens when the macro buys it: nothing, a message or a ping for you. Only Pandora's Crate can also ping @everyone. Each of these messages has a screenshot, and a crate in stock is only reported once per restock.
+
 To get pinged for rare blocks, add your Discord user ID and a rarity: at least 1 in 1M for yourself and 1 in 100M for @everyone. For your ID, turn on Developer Mode in Discord's advanced settings, then right-click your name and copy it.
 
 **Never share `config.json`.** It contains your webhook link, and anyone who has that can post in your channel. To give the macro to a friend, send only the `.exe`.
 
 ## If something does not work
 
-- **"Windows has no English OCR":** add English (United States) in the Windows language settings. The macro uses it to read the game's text.
+- **"Windows is missing the English language pack":** press **Install** in the app and allow it when Windows asks. The macro uses the pack to read the game's text. Until it is there, the macro only holds space and reports cutscenes without their names. If you close the app during the installation, a terminal shows the rest. You can also install it yourself, in a PowerShell that runs as administrator:
+
+  ```powershell
+  Add-WindowsCapability -Online -Name "Language.OCR~~~en-US~0.0.1.0"
+  ```
+
 - **It misses the crate shop:** record your own walk. You need the source code for that, see below.
 - **It clicks in the wrong places:** check that HUD Scale is at 75%. Other screen sizes than 2K are untested and may not work.
 

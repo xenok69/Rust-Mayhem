@@ -1,7 +1,8 @@
 // Pretends to be the Rust side, so the page can be opened in a normal browser while working on it:
 //   python -m http.server 8123 --bind 127.0.0.1 --directory app/ui
-//   http://127.0.0.1:8123/?state=running   (or crates, upgrades, idle, empty, error, crash, damaged)
-//   http://127.0.0.1:8123/overlay.html?state=running   (or crash)
+//   http://127.0.0.1:8123/?state=running   (or crates, upgrades, idle, empty, error, crash, damaged,
+//   missing, limited: without the language pack, limited is also running)
+//   http://127.0.0.1:8123/overlay.html?state=running   (or crash, limited)
 // Does nothing inside the real app.
 
 if (location.hostname === "127.0.0.1" && !window.__TAURI__) {
@@ -26,7 +27,7 @@ if (location.hostname === "127.0.0.1" && !window.__TAURI__) {
     upgrades_enabled: true,
     goals: empty ? [] : [...pins.map((p) => ({ name: p.name, enabled: true })), { name: "Bigger Backpack", enabled: false }, { name: "Gem Luck IV", enabled: true }],
     crates_enabled: true,
-    crates: crates.map((name) => ({ name, buy: name === "Rare Crate" })),
+    crates: crates.map((name) => ({ name, buy: name === "Rare Crate", in_stock: name === "Pandora's Crate" ? "me" : "off", bought: "off" })),
     gem_reserve: empty ? 0 : 12500,
     max_crates_per_visit: 5,
     crate_route: "crates",
@@ -40,16 +41,32 @@ if (location.hostname === "127.0.0.1" && !window.__TAURI__) {
       ping_everyone_from: null,
     },
   };
+  const missing = state === "missing" || state === "limited";
+  let languagePack = { state: missing ? "missing" : "installed" };
   let running = false;
   let paused = false;
 
   const commands = {
     get_state() {
       if (state === "damaged") throw "config.json is damaged: expected `,` or `}` at line 9 column 5";
-      return { config: structuredClone(config), running, paused, route_exists: !empty, robux_crates: ["Exclusive Crate"] };
+      return { config: structuredClone(config), running, paused, route_exists: !empty, robux_crates: ["Exclusive Crate"], language_pack: languagePack };
     },
     save_config: ({ config: changed }) => {
       Object.assign(config, structuredClone(changed));
+    },
+    // Works at the second try, so that a failure can be seen too.
+    async install_language_pack() {
+      const tell = (now) => send("language-pack", (languagePack = now));
+      const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+      const first = languagePack.state === "missing";
+      tell({ state: "asking" });
+      await wait(800);
+      if (first) return tell({ state: "failed", reason: "Windows did not get your permission" });
+      for (let percent = 0; percent <= 100; percent += 5) {
+        tell({ state: "installing", percent });
+        await wait(300);
+      }
+      tell({ state: "installed" });
     },
     async scan_pins() {
       await new Promise((done) => setTimeout(done, 300));
@@ -75,6 +92,11 @@ if (location.hostname === "127.0.0.1" && !window.__TAURI__) {
       send("overlay", true);
       if (state === "crash") return commands.stop("Roblox lost focus, so the macro stopped");
       bot("log", { level: "info", text: "Started" });
+      if (missing) {
+        bot("log", { level: "warning", text: "The English (US) language pack is not installed, so the macro cannot read the game." });
+        const activity = "Only idling, language pack missing";
+        return bot("stats", { task: "idle", activity, money: null, gems: null, crates_bought: 0, upgrades_bought: 0, next_crate_visit: null, language_pack_missing: true });
+      }
       bot("pins", pins);
       offers.forEach((o) => bot("crate_seen", o));
       bot("goals_changed", { add: ["Heaven"], remove: ["Gem Luck IV"] });
@@ -105,6 +127,6 @@ if (location.hostname === "127.0.0.1" && !window.__TAURI__) {
 
   // Open the page directly in the state that was asked for.
   const run = () => (document.getElementById("run") ? document.getElementById("run").click() : commands.start());
-  if (["running", "crates", "upgrades", "crash"].includes(state)) addEventListener("load", () => setTimeout(run, 50));
+  if (["running", "crates", "upgrades", "crash", "limited"].includes(state)) addEventListener("load", () => setTimeout(run, 50));
   if (state === "error" || state === "idle") addEventListener("load", () => setTimeout(() => document.getElementById("scan")?.click(), 50));
 }

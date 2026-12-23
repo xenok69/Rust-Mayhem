@@ -10,6 +10,9 @@ use windows::Media::Ocr::OcrEngine;
 use windows::Storage::Streams::DataWriter;
 use windows::core::HSTRING;
 
+/// The macro reads the game with this language, whatever language Windows is in.
+pub const LANGUAGE: &str = "en-US";
+
 /// How to separate the text from what is behind it.
 #[derive(Debug, Clone, Copy)]
 pub enum Ink {
@@ -31,16 +34,23 @@ pub struct Word {
     pub h: f32,
 }
 
+/// Cheap to clone, because all copies share one engine.
+#[derive(Clone)]
 pub struct Ocr {
     engine: OcrEngine,
 }
 
 impl Ocr {
     pub fn new() -> Result<Self> {
-        let language = Language::CreateLanguage(&HSTRING::from("en-US"))?;
+        let language = Language::CreateLanguage(&HSTRING::from(LANGUAGE))?;
         let engine = OcrEngine::TryCreateFromLanguage(&language)
-            .context("Windows has no English OCR; add the English (US) language pack")?;
+            .context("the English (US) language pack is not installed")?;
         Ok(Self { engine })
+    }
+
+    /// Whether the language pack is installed.
+    pub fn is_available() -> bool {
+        Self::new().is_ok()
     }
 
     pub fn words(&self, frame: &Frame, area: Region, ink: Ink) -> Result<Vec<Word>> {

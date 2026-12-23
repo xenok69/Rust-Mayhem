@@ -79,7 +79,7 @@ listen("bot", ({ payload: { type, data } }) => {
   if (type !== "stats") return;
   nextVisit = data.next_crate_visit == null ? null : Date.now() + data.next_crate_visit * 1000;
   // A last report can still arrive just after the player paused.
-  if (!paused) show(data.activity || "Running");
+  if (!paused) show(data.activity || "Running", data.language_pack_missing ? "limited" : "");
   renderCountdown();
 });
 

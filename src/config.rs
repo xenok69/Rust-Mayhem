@@ -20,6 +20,10 @@ pub const CRATES: [&str; 8] = [
 /// Crates that cost real money. The macro never buys these, whatever the settings say.
 pub const ROBUX_CRATES: [&str; 1] = ["Exclusive Crate"];
 
+/// The only crate whose alerts may ping @everyone. Nobody else cares about the others, or
+/// about upgrades. Same as in main.js.
+pub const EVERYONE_CRATE: &str = "Pandora's Crate";
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -85,16 +89,45 @@ impl Default for DiscordConfig {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// An extra Discord message with a screenshot, and who it pings.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Alert {
+    #[default]
+    Off,
+    /// Pings nobody.
+    Message,
+    /// Pings `user_id`.
+    Me,
+    Everyone,
+}
+
+impl Alert {
+    /// Still sends the message, but without the ping.
+    fn spare_everyone(&mut self) {
+        if *self == Self::Everyone {
+            *self = Self::Message;
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Goal {
     pub name: String,
     pub enabled: bool,
+    #[serde(default)]
+    pub bought: Alert,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct CrateRule {
     pub name: String,
     pub buy: bool,
+    /// When the shop sells it, whether or not the macro buys it.
+    #[serde(default)]
+    pub in_stock: Alert,
+    #[serde(default)]
+    pub bought: Alert,
 }
 
 /// Names to add to and remove from the list of upgrades.
@@ -122,9 +155,13 @@ impl Default for Config {
 
 /// The full list of crates, with the player's choices from `saved`.
 fn all_crates(saved: &[CrateRule]) -> Vec<CrateRule> {
-    let known = CRATES.iter().map(|&name| CrateRule {
-        name: name.into(),
-        buy: !ROBUX_CRATES.contains(&name) && saved.iter().any(|c| c.name == name && c.buy),
+    let known = CRATES.iter().map(|&name| {
+        let choices = saved.iter().find(|c| c.name == name);
+        let choices = choices.filter(|_| !ROBUX_CRATES.contains(&name));
+        CrateRule {
+            name: name.into(),
+            ..choices.cloned().unwrap_or_default()
+        }
     });
     let others = saved.iter().filter(|c| !CRATES.contains(&c.name.as_str()));
     known.chain(others.cloned()).collect()
@@ -140,6 +177,16 @@ impl Config {
         let mut config: Self = serde_json::from_str(&text)
             .with_context(|| format!("{} is damaged", path.display()))?;
         config.crates = all_crates(&config.crates);
+        // The app does not offer these, but the file can be changed by hand.
+        for goal in &mut config.goals {
+            goal.bought.spare_everyone();
+        }
+        for rule in &mut config.crates {
+            if rule.name != EVERYONE_CRATE {
+                rule.in_stock.spare_everyone();
+                rule.bought.spare_everyone();
+            }
+        }
         Ok(config)
     }
 
@@ -174,6 +221,7 @@ impl Config {
                 self.goals.push(Goal {
                     name: name.clone(),
                     enabled: true,
+                    ..Goal::default()
                 });
             }
         }
@@ -185,7 +233,7 @@ impl Config {
         if new {
             self.crates.push(CrateRule {
                 name: name.into(),
-                buy: false,
+                ..CrateRule::default()
             });
         }
         new
@@ -209,6 +257,23 @@ mod tests {
         config.change_goals(&config.goal_changes(&[pin("Heaven")]));
         config.save(&file).unwrap();
         assert_eq!(Config::load(&file).unwrap(), config);
+
+        // Only the alerts for one crate may ping everyone.
+        config.goals[0].bought = Alert::Everyone;
+        for rule in &mut config.crates {
+            (rule.in_stock, rule.bought) = (Alert::Everyone, Alert::Everyone);
+        }
+        config.save(&file).unwrap();
+        let loaded = Config::load(&file).unwrap();
+        assert_eq!(loaded.goals[0].bought, Alert::Message);
+        for rule in &loaded.crates {
+            let expected = match rule.name.as_str() {
+                "Pandora's Crate" => Alert::Everyone,
+                "Exclusive Crate" => Alert::Off,
+                _ => Alert::Message,
+            };
+            assert_eq!((rule.in_stock, rule.bought), (expected, expected));
+        }
 
         std::fs::write(&file, "{ damaged").unwrap();
         assert!(Config::load(&file).is_err());
@@ -269,6 +334,8 @@ mod tests {
         let rule = |name: &str, buy| CrateRule {
             name: name.into(),
             buy,
+            in_stock: Alert::Me,
+            ..CrateRule::default()
         };
         let saved = [
             rule("Common Crate", false),
@@ -283,5 +350,23 @@ mod tests {
             .collect();
         assert_eq!(wanted, ["Rare Crate", "Brand New Crate"]);
         assert_eq!(all_crates(&saved).len(), CRATES.len() + 1);
+        let alerts = |name: &str| {
+            let all = all_crates(&saved);
+            all.iter().find(|c| c.name == name).unwrap().in_stock
+        };
+        assert_eq!(alerts("Rare Crate"), Alert::Me);
+        assert_eq!(alerts("Epic Crate"), Alert::Off);
+        assert_eq!(alerts("Exclusive Crate"), Alert::Off);
+    }
+
+    #[test]
+    fn reads_files_from_before_there_were_alerts() {
+        let old = r#"{ "goals": [{ "name": "Heaven", "enabled": true }],
+                       "crates": [{ "name": "Rare Crate", "buy": true }] }"#;
+        let config: Config = serde_json::from_str(old).unwrap();
+        assert_eq!(config.goals[0].bought, Alert::Off);
+        assert_eq!(config.crates[0].in_stock, Alert::Off);
+        let text = serde_json::to_string(&Alert::Everyone).unwrap();
+        assert_eq!(text, r#""everyone""#, "main.js uses these names");
     }
 }

@@ -186,6 +186,7 @@ mod tests {
             .map(|n| Goal {
                 name: n.to_string(),
                 enabled: true,
+                ..Goal::default()
             })
             .collect()
     }
@@ -280,6 +281,7 @@ mod tests {
             crates: vec![CrateRule {
                 name: "Uncommon Crate".into(),
                 buy: true,
+                ..CrateRule::default()
             }],
             gem_reserve: 1000.0,
             max_crates_per_visit: 2,
@@ -319,6 +321,7 @@ mod tests {
         config.crates.push(CrateRule {
             name: "Exclusive Crate".into(),
             buy: true,
+            ..CrateRule::default()
         });
         let robux = with(|o| o.name = "Exclusive Crate".into());
         assert!(!should_buy_crate(&config, &robux, 0), "costs Robux");

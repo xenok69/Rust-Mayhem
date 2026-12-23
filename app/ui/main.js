@@ -18,6 +18,7 @@ let error = null; // { text, button, action }
 let pins = null; // latest pins, null before the first scan
 let nextVisit = null; // time of the next crate visit in milliseconds
 let robuxCrates = []; // names of crates that cost Robux, which the macro never buys
+let languagePack = { state: "installed" }; // same as LanguagePack in app/src/main.rs
 const offers = new Map(); // crate name -> latest offer seen in the shop
 
 // ---------- Small helpers ----------
@@ -130,15 +131,18 @@ function renderStatus() {
 
   $("run").disabled = !config || stopping || scanning;
   $("run").querySelector("span").textContent = stopping ? "Stopping" : running ? "Stop" : "Start";
-  $("run").querySelector("use").setAttribute("href", running ? "#i-stop" : "#i-play");
+  $("run").querySelector("use").setAttribute("href", running ? "#i-square" : "#i-play");
   $("run").querySelector("kbd").textContent = running ? "F3" : "F1";
   $("run").title = running ? "F3 works from anywhere" : "F1 works in Roblox and in this window";
   $("pause").hidden = !running;
   $("pause").disabled = stopping;
   $("pause").querySelector("span").textContent = paused ? "Resume" : "Pause";
   $("pause").querySelector("use").setAttribute("href", paused ? "#i-play" : "#i-pause");
-  $("scan").disabled = running || scanning;
-  $("scan").title = running ? "The macro reads the pins itself while it runs" : "";
+  const unreadable = languagePack.state !== "installed";
+  $("scan").disabled = running || scanning || unreadable;
+  $("scan").title = unreadable
+    ? "Needs the English language pack"
+    : running ? "The macro reads the pins itself while it runs" : "";
   $("scan").querySelector("span").textContent = scanning ? "Scanning" : "Scan pins";
   $("panels").inert = !config;
   $("goals").inert = scanning;
@@ -219,7 +223,7 @@ function renderGoals() {
       goal.enabled = toggle.checked;
       goalsChanged();
     };
-    const remove = button("close", "Remove", false, () => {
+    const remove = button("x", "Remove", false, () => {
       goals.splice(index, 1);
       goalsChanged();
       announce(`${goal.name} removed`);
@@ -229,7 +233,7 @@ function renderGoals() {
     const row = el(
       "li",
       { draggable: true },
-      el("span", { className: "grip", title: "Drag to reorder" }, icon("grip")),
+      el("span", { className: "grip", title: "Drag to reorder" }, icon("grip-vertical")),
       // Only upgrades that are switched on count for the order.
       el("span", { className: "hex" }, goal.enabled ? String(++rank) : ""),
       el("div", { className: "goal" }, el("p", { className: "name" }, goal.name), needsLine(pin)),
@@ -237,8 +241,8 @@ function renderGoals() {
       el(
         "span",
         { className: "order" },
-        button("up", "Move up", index === 0, () => moveGoal(index, index - 1)),
-        button("down", "Move down", index === goals.length - 1, () => moveGoal(index, index + 1)),
+        button("chevron-up", "Move up", index === 0, () => moveGoal(index, index - 1)),
+        button("chevron-down", "Move down", index === goals.length - 1, () => moveGoal(index, index + 1)),
       ),
       toggle,
       remove,
@@ -273,6 +277,7 @@ function renderGoals() {
   }
 
   $("no-goals").hidden = goals.length > 0;
+  renderAlerts();
   $("upgrades-enabled").checked = config.upgrades_enabled;
   $("upgrades-enabled").closest("section").classList.toggle("off", !config.upgrades_enabled);
 }
@@ -359,13 +364,15 @@ function renderCrates() {
     }
     const text = el("div", { className: "goal" }, el("p", { className: "name" }, rule.name), facts.firstChild ? facts : null);
     const control = locked ? el("span", { className: "lock" }, toggle, icon("lock")) : toggle;
-    return el("li", { className: locked ? "locked" : "" }, el("label", {}, icon("crate"), text, control));
+    return el("li", { className: locked ? "locked" : "" }, el("label", {}, icon("package"), text, control));
   });
+  rows.forEach((row, i) => (row.dataset.crate = config.crates[i].name)); // The style sheet colors them.
 
   const focusedName = document.activeElement?.closest("#crates") && document.activeElement.dataset.name;
   $("crates").replaceChildren(...rows);
   if (focusedName) rows.map((r) => r.querySelector("input")).find((i) => i.dataset.name === focusedName)?.focus();
 
+  renderAlerts();
   $("crates-enabled").checked = config.crates_enabled;
   $("crates-enabled").closest("section").classList.toggle("off", !config.crates_enabled);
   $("no-route").hidden = routeExists || !config.crates_enabled;
@@ -409,6 +416,156 @@ function goalsUpdated({ add, remove }) {
   clearDropMark();
   renderGoals();
 }
+
+// ---------- Alerts for single crates and upgrades ----------
+
+// Same names as Alert in src/config.rs.
+const ALERTS = { off: "Off", message: "Message", me: "Ping me", everyone: "Ping @everyone" };
+// Same as EVERYONE_CRATE in src/config.rs. Upgrades and all other crates only ping the player.
+const EVERYONE_CRATE = "Pandora's Crate";
+const ALERT_KINDS = {
+  crates: {
+    button: "crate-alerts",
+    title: "Crate alerts",
+    about: "Get a message with a screenshot of the game when the shop sells a crate, or when the macro buys it.",
+    item: "Crate",
+    columns: [["in_stock", "store", "In stock"], ["bought", "shopping-cart", "Bought"]],
+    // The macro never buys these, and it does not see when they are for sale.
+    items: () => config.crates.filter((c) => !robuxCrates.includes(c.name)),
+    icon: "package",
+    none: "",
+  },
+  goals: {
+    button: "goal-alerts",
+    title: "Upgrade alerts",
+    about: "Get a message with a screenshot of the game when the macro buys an upgrade.",
+    item: "Upgrade",
+    columns: [["bought", "shopping-cart", "Bought"]],
+    items: () => config.goals,
+    icon: "chevrons-up",
+    none: "There are no upgrades in the list yet. Pin some in the game and scan them first.",
+  },
+};
+let alertsOpen = null; // the key of the open one
+
+/** Marks the buttons, and draws the open window again if its list changed. */
+function renderAlerts() {
+  for (const { button, items, columns } of Object.values(ALERT_KINDS)) {
+    const on = items().some((item) => columns.some(([key]) => (item[key] ?? "off") !== "off"));
+    $(button).classList.toggle("on", on);
+  }
+  if (!alertsOpen) return;
+  renderAlertProblems();
+  const { items, columns, icon: rowIcon } = ALERT_KINDS[alertsOpen];
+  // Only then, because drawing it again would close a menu that the player has open.
+  const names = JSON.stringify(items().map((item) => item.name));
+  const body = $("alerts").querySelector("tbody");
+  if (body.dataset.names === names) return;
+  body.dataset.names = names;
+  body.replaceChildren(...items().map(({ name }) => {
+    const cells = columns.map(([key, , label]) => {
+      const mayPingEveryone = alertsOpen === "crates" && name === EVERYONE_CRATE;
+      const allowed = Object.entries(ALERTS).filter(([value]) => value !== "everyone" || mayPingEveryone);
+      const options = allowed.map(([value, text]) => el("option", { value }, text));
+      const select = el("select", {}, ...options);
+      const find = () => items().find((item) => item.name === name);
+      select.value = find()[key] ?? "off";
+      select.dataset.alert = select.value;
+      select.setAttribute("aria-label", `${name}, ${label}`);
+      select.onchange = () => {
+        select.dataset.alert = select.value;
+        // By name, because the list may be another one by now.
+        const item = find();
+        if (item) item[key] = select.value;
+        renderAlerts();
+        changed();
+      };
+      return el("td", {}, select);
+    });
+    const row = el("tr", {}, el("th", { scope: "row" }, el("span", {}, icon(rowIcon), name)), ...cells);
+    if (alertsOpen === "crates") row.dataset.crate = name;
+    return row;
+  }));
+  $("alerts").querySelector("table").hidden = items().length === 0;
+  $("alerts").querySelector(".none").hidden = items().length > 0;
+}
+
+/** Says why an alert would not arrive the way it is set. */
+function renderAlertProblems() {
+  const { items, columns } = ALERT_KINDS[alertsOpen];
+  const pingsMe = items().some((item) => columns.some(([key]) => item[key] === "me"));
+  const problems = [
+    !config.discord.enabled || !config.discord.webhook ? "Discord is off or has no webhook link, so nothing is sent." : null,
+    pingsMe && !config.discord.user_id ? "To ping you, the macro needs your user ID. Enter it in the Discord panel." : null,
+    alertsOpen === "crates" && !config.crates_enabled ? "Crates are switched off, so the macro does not visit the shop." : null,
+    alertsOpen === "goals" && !config.upgrades_enabled ? "Upgrades are switched off, so the macro does not buy any." : null,
+  ].filter((text) => text);
+  $("alerts").querySelector(".problems").replaceChildren(...problems.map((text) => el("li", {}, icon("triangle-alert"), text)));
+}
+
+function openAlerts(kind) {
+  alertsOpen = kind;
+  const { title, about, item, columns, none } = ALERT_KINDS[kind];
+  const dialog = $("alerts");
+  $("alerts-title").querySelector("span").textContent = title;
+  dialog.querySelector(".about").textContent = about;
+  dialog.querySelector(".none").textContent = none;
+  const headings = columns.map(([, name, label]) => el("th", { scope: "col" }, el("span", {}, icon(name), label)));
+  dialog.querySelector("thead tr").replaceChildren(el("th", { scope: "col" }, item), ...headings);
+  delete dialog.querySelector("tbody").dataset.names;
+  renderAlerts();
+  dialog.showModal();
+}
+
+for (const [kind, { button }] of Object.entries(ALERT_KINDS)) $(button).onclick = () => openAlerts(kind);
+$("alerts-close").onclick = () => $("alerts").close();
+$("alerts").addEventListener("close", () => (alertsOpen = null));
+$("alerts").addEventListener("click", (event) => {
+  // The dialog has no padding of its own, so this is a click next to it.
+  if (event.target === $("alerts")) $("alerts").close();
+});
+
+// ---------- Language pack ----------
+
+function renderLanguagePack() {
+  const { state, percent, reason } = languagePack;
+  const pack = $("pack");
+  const [title, text, button] = {
+    installed: ["", "", null],
+    missing: [
+      "Windows is missing the English language pack",
+      "The macro needs it to read the game. You can start without it, but then it only holds space and notices cutscenes.",
+      "Install",
+    ],
+    asking: ["Waiting for your permission", "Windows asks whether PowerShell may install the language pack.", null],
+    installing: ["Downloading and installing the English language pack", "If you close the app, a terminal shows the rest.", null],
+    restart: ["The English language pack is installed", "Restart your computer to finish. Until then the macro only idles.", null],
+    failed: ["The English language pack was not installed", reason, "Try again"],
+  }[state];
+  pack.hidden = state === "installed";
+  pack.dataset.state = state;
+  $("pack-title").textContent = title;
+  pack.querySelector("p").textContent = text;
+  pack.querySelector(".progress").hidden = state !== "installing";
+  pack.querySelector("progress").value = percent ?? 0;
+  pack.querySelector(".progress span").textContent = `${percent ?? 0}%`;
+  pack.querySelector("button").hidden = button == null;
+  pack.querySelector("button span").textContent = button;
+}
+
+function languagePackChanged(now) {
+  const before = languagePack.state;
+  languagePack = now;
+  if (now.state !== before) {
+    if (now.state === "installed") log("success", "The English language pack is installed");
+    if (now.state === "restart") log("warning", "The English language pack is installed. Restart your computer to finish.");
+    if (now.state === "failed") log("error", `The English language pack was not installed: ${now.reason}`);
+  }
+  renderLanguagePack();
+  renderStatus();
+}
+
+$("pack").querySelector("button").onclick = () => invoke("install_language_pack");
 
 // ---------- What the player does ----------
 
@@ -548,9 +705,9 @@ function readDiscord() {
     !idValid
       ? "A user ID is a number with 17 to 20 digits, not your name."
       : me === undefined
-        ? "Ping yourself needs a number from 1M up, like 5M."
+        ? "The number for you must be 1M or more, like 5M."
         : everyone === undefined
-          ? "Ping @everyone needs a number from 100M up, like 500M."
+          ? "The number for @everyone must be 100M or more, like 500M."
           : idMissing
             ? "To ping you, the macro needs your user ID."
             : "";
@@ -560,6 +717,7 @@ function readDiscord() {
   if (me !== undefined) discord.ping_me_from = me;
   if (everyone !== undefined) discord.ping_everyone_from = everyone;
   $("discord").classList.toggle("off", !discord.enabled);
+  if (alertsOpen) renderAlertProblems();
   for (const id of ["discord-test", "screenshot-test"]) $(id).disabled = testing || url === "" || !urlValid;
   return urlValid && idValid && me !== undefined && everyone !== undefined;
 }
@@ -652,12 +810,14 @@ async function load() {
     paused = state.paused;
     routeExists = state.route_exists;
     robuxCrates = state.robux_crates;
+    languagePack = state.language_pack;
     activity = paused ? "Paused" : running ? "Running" : "Ready to start";
     $("gem-reserve").value = shortExact(config.gem_reserve);
     $("max-crates").value = config.max_crates_per_visit;
     $("overlay").checked = config.overlay;
     $("overlay").disabled = false;
     renderStatus();
+    renderLanguagePack();
     renderGoals();
     renderCrates();
     showDiscord();
@@ -682,8 +842,11 @@ function shortExact(value) {
 // The route may have been recorded in the meantime.
 window.addEventListener("focus", async () => {
   if (!config) return;
-  routeExists = (await invoke("get_state")).route_exists;
+  const state = await invoke("get_state");
+  routeExists = state.route_exists;
   renderCrates();
+  // It may have been installed in the Windows settings.
+  if (state.language_pack.state !== languagePack.state) languagePackChanged(state.language_pack);
 });
 
 (async () => {
@@ -692,6 +855,7 @@ window.addEventListener("focus", async () => {
   await listen("start-pressed", () => {
     if (!running && !$("run").disabled) start();
   });
+  await listen("language-pack", (event) => languagePackChanged(event.payload));
   await listen("finished", (event) => finished(event.payload.error));
   await load();
 })();

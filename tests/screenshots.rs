@@ -416,6 +416,7 @@ fn recognizes_a_pin_that_is_ready_to_buy() {
     let goals = pins.iter().rev().map(|(p, _)| Goal {
         name: p.name.clone(),
         enabled: true,
+        ..Goal::default()
     });
     let pins: Vec<_> = pins.iter().map(|(p, _)| p.clone()).collect();
     let choice = choose_upgrade(&goals.collect::<Vec<_>>(), &pins);
@@ -655,7 +656,11 @@ fn finds_no_big_letters_on_other_screens() {
 
 /// What the watcher reports for each of these pictures, one second apart.
 fn watch(claims: &Claims, names: &[&str]) -> Vec<Vec<Event>> {
-    let mut watcher = Watcher::new(claims).unwrap();
+    watch_with(claims, Some(Ocr::new().unwrap()), names)
+}
+
+fn watch_with(claims: &Claims, ocr: Option<Ocr>, names: &[&str]) -> Vec<Vec<Event>> {
+    let mut watcher = Watcher::new(claims, ocr);
     let start = Instant::now();
     let see = |(i, name): (usize, &&str)| {
         let now = start + Duration::from_secs(i as u64);
@@ -727,6 +732,25 @@ fn reports_a_cutscene_without_text_when_it_is_over() {
     assert_eq!(events, []);
 }
 
+/// Then nothing can be read, but the black bars still show that there is a cutscene.
+#[test]
+fn reports_a_cutscene_without_the_language_pack() {
+    let mut names = vec!["world"; 2];
+    names.extend(["cutscene_text"; 3]);
+    names.extend(["world"; 9]);
+    let events = watch_with(&Claims::default(), None, &names).concat();
+    let [
+        Event::Cutscene {
+            block: None,
+            rarity: None,
+            picture: Some(_),
+        },
+    ] = &events[..]
+    else {
+        panic!("{events:?}");
+    };
+}
+
 #[test]
 fn reports_what_came_out_of_a_crate() {
     let claims = Claims::default();
@@ -756,7 +780,7 @@ fn reports_what_came_out_of_a_crate() {
 
     // One look at it is enough if there are no more.
     claims.begin("Rare Crate");
-    let mut watcher = Watcher::new(&claims).unwrap();
+    let mut watcher = Watcher::new(&claims, Some(Ocr::new().unwrap()));
     assert_eq!(
         watcher.see(load("crate_worker"), Instant::now()).unwrap(),
         []

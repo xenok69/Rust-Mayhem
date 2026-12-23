@@ -4,7 +4,7 @@ use image::imageops::{FilterType, crop_imm, replace, resize};
 use rust_mayhem::banner::{self, Banner, Worker};
 use rust_mayhem::bot::Event;
 use rust_mayhem::config::Goal;
-use rust_mayhem::frame::{Frame, pt};
+use rust_mayhem::frame::{Frame, shop_pt};
 use rust_mayhem::hud::{self, CrateOffer, CratePage, Pin, PinsPanel, Requirement};
 use rust_mayhem::ocr::Ocr;
 use rust_mayhem::plan::{Choice, choose_upgrade};
@@ -17,7 +17,11 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 fn load(name: &str) -> Frame {
-    Frame::open(&Path::new("tests/fixtures").join(format!("{name}.webp"))).unwrap()
+    let frame = Frame::open(&Path::new("tests/fixtures").join(format!("{name}.webp"))).unwrap();
+    match frame.image.width() {
+        2000 => Frame::shrunk(frame.image),
+        _ => frame,
+    }
 }
 
 /// The same screenshot at the size of a maximized 1440p window.
@@ -32,7 +36,22 @@ fn at_1440p(frame: &Frame) -> Frame {
 }
 
 /// Every test picture is checked at its own size and at 1440p.
-const SIZES: [fn(&Frame) -> Frame; 2] = [|f| Frame::new(f.image.clone()), at_1440p];
+const SIZES: [fn(&Frame) -> Frame; 2] = [Frame::clone, at_1440p];
+
+/// The crate shop as it looks in a maximized 1080p window. Roblox's top bar stays 58 pixels
+/// high, and the shop fills what is left.
+fn shop_at_1080p(frame: &Frame) -> Frame {
+    const BAR: u32 = 58;
+    let large = at_1440p(frame).image;
+    let (w, h) = large.dimensions();
+    let mut small = resize(&large, 1920, 1017, FilterType::CatmullRom);
+    let shop = crop_imm(&large, 0, BAR, w, h - BAR).to_image();
+    let shop = resize(&shop, 1920, 1017 - BAR, FilterType::CatmullRom);
+    replace(&mut small, &shop, 0, BAR.into());
+    Frame::new(small)
+}
+
+const SHOP_SIZES: [fn(&Frame) -> Frame; 3] = [Frame::clone, at_1440p, shop_at_1080p];
 
 fn check_pins(frame: &Frame) {
     let pins = hud::pins(&Ocr::new().unwrap(), frame).unwrap();
@@ -144,6 +163,10 @@ fn reads_crate_offer() {
     let ocr = Ocr::new().unwrap();
     assert_eq!(hud::crate_offer(&ocr, &shop).unwrap(), expected);
     assert_eq!(hud::crate_offer(&ocr, &at_1440p(&shop)).unwrap(), expected);
+    assert_eq!(
+        hud::crate_offer(&ocr, &shop_at_1080p(&shop)).unwrap(),
+        expected
+    );
 }
 
 #[test]
@@ -167,14 +190,16 @@ fn reads_upgrade_tree() {
 #[test]
 fn never_clicks_robux() {
     let shop = load("crate_shop");
-    for frame in [&shop, &at_1440p(&shop)] {
+    for frame in SHOP_SIZES.map(|scale| scale(&shop)) {
+        let frame = &frame;
         assert!(check_click(frame, Button::CrateBuy).is_ok());
         // The Robux price and "Now 32" buttons.
-        for p in [pt(1706.0, 757.0), pt(1520.0, 757.0), pt(465.0, 207.0)] {
+        for (x, y) in [(1706.0, 757.0), (1520.0, 757.0), (465.0, 207.0)] {
+            let p = shop_pt(x, y);
             assert!(check_point(frame, Screen::CrateShop, p).is_err());
         }
         // Even without the zone list, the pink itself must be refused.
-        assert!(check_point(frame, Screen::World, pt(1600.0, 757.0)).is_err());
+        assert!(check_point(frame, Screen::World, shop_pt(1600.0, 757.0)).is_err());
     }
     for button in Button::ALL {
         let zones = robux_zones(button.screen());
@@ -462,8 +487,9 @@ fn points_at_pin_titles() {
 #[test]
 fn leaves_queued_crates_alone() {
     let ocr = Ocr::new().unwrap();
-    for scale in SIZES {
+    for scale in SHOP_SIZES {
         let frame = scale(&load("crate_queued"));
+        assert_eq!(detect(&frame), Screen::CrateShop);
         let expected = CratePage::Opening {
             name: "Common Crate".into(),
             seconds_left: Some(58),
@@ -472,6 +498,40 @@ fn leaves_queued_crates_alone() {
         assert!(check_click(&frame, Button::CrateClaim).is_err());
         assert!(check_click(&frame, Button::CrateBuy).is_err());
     }
+}
+
+/// From a friend's computer, where the macro did not recognize the shop at all.
+#[test]
+fn recognizes_the_shop_in_a_1080p_window() {
+    let ocr = Ocr::new().unwrap();
+    let frame = load("crate_opening_1080p");
+    assert_eq!(detect(&frame), Screen::CrateShop);
+    let expected = CratePage::Opening {
+        name: "Rare Crate".into(),
+        seconds_left: Some(354),
+    };
+    assert_eq!(hud::crate_page(&ocr, &frame).unwrap(), expected);
+    assert_eq!(hud::page_number(&ocr, &frame).unwrap(), Some((1, 6)));
+    assert_eq!(hud::restock_seconds(&ocr, &frame).unwrap(), Some(23));
+    assert_eq!(hud::shop_gems(&ocr, &frame).unwrap(), Some(805.0));
+    for button in [Button::CrateNext, Button::CratePrev, Button::CrateClose] {
+        assert!(check_click(&frame, button).is_ok(), "{button:?}");
+    }
+    // Skip, Luck Boosts and "Now 32", all for Robux.
+    for (x, y) in [
+        (1759, 525),
+        (1759, 575),
+        (1759, 660),
+        (1759, 711),
+        (437, 215),
+    ] {
+        // From pixels back to the coordinates of the shop.
+        let below_bar = (y - 58) as f32 / (1017 - 58) as f32;
+        let p = shop_pt(x as f32 / 0.96, 45.3 + below_bar * (1064.0 - 45.3));
+        assert!(check_point(&frame, Screen::CrateShop, p).is_err());
+    }
+    assert!(check_click(&frame, Button::CrateBuy).is_err());
+    assert!(check_click(&frame, Button::CrateClaim).is_err());
 }
 
 /// From the first real run: the panels were still sliding in on page 2.
@@ -490,7 +550,7 @@ fn stays_in_the_shop_while_panels_slide() {
 #[test]
 fn recognizes_locked_crates() {
     let ocr = Ocr::new().unwrap();
-    for frame in [load("crate_locked"), at_1440p(&load("crate_locked"))] {
+    for frame in SHOP_SIZES.map(|scale| scale(&load("crate_locked"))) {
         assert_eq!(detect(&frame), Screen::CrateShop);
         assert_eq!(hud::page_number(&ocr, &frame).unwrap(), Some((5, 6)));
         assert_eq!(hud::crate_page(&ocr, &frame).unwrap(), CratePage::Locked);
@@ -505,7 +565,7 @@ fn recognizes_locked_crates() {
 fn tells_ready_opening_and_buyable_crates_apart() {
     let ocr = Ocr::new().unwrap();
     let common = || "Common Crate".to_string();
-    for scale in SIZES {
+    for scale in SHOP_SIZES {
         let ready = scale(&load("crate_ready"));
         let expected = CratePage::Ready { name: common() };
         assert_eq!(hud::crate_page(&ocr, &ready).unwrap(), expected);
@@ -544,15 +604,15 @@ fn tells_ready_opening_and_buyable_crates_apart() {
 #[test]
 fn never_clicks_skips_or_luck_boosts() {
     let ready = load("crate_ready");
-    for p in [pt(1836.0, 722.0), pt(1836.0, 775.0)] {
+    for p in [shop_pt(1836.0, 722.0), shop_pt(1836.0, 775.0)] {
         assert!(check_point(&ready, Screen::CrateShop, p).is_err());
     }
     let opening = load("crate_opening");
     for p in [
-        pt(1836.0, 551.0),
-        pt(1836.0, 604.0),
-        pt(1836.0, 694.0),
-        pt(1836.0, 747.0),
+        shop_pt(1836.0, 551.0),
+        shop_pt(1836.0, 604.0),
+        shop_pt(1836.0, 694.0),
+        shop_pt(1836.0, 747.0),
     ] {
         assert!(check_point(&opening, Screen::CrateShop, p).is_err());
     }

@@ -1,6 +1,6 @@
 //! Which screen is showing, which buttons exist on it, and where never to click.
 
-use crate::frame::{Frame, Point, Region, Rgb, close, pt, region};
+use crate::frame::{Frame, Point, Region, Rgb, close, pt, region, shop_pt, shop_region};
 use anyhow::{Result, bail};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,8 +40,14 @@ fn is_icon_blue([r, g, b]: Rgb) -> bool {
 
 /// The page arrows stay put while the shop's side panels slide in and out.
 fn has_page_arrows(frame: &Frame) -> bool {
-    let brightest = |x| frame.sample(pt(x, 990.0)).into_iter().max().unwrap_or(0);
-    let is_white = |x| close(frame.sample(pt(x, 990.0)), [255; 3], 25);
+    let brightest = |x| {
+        frame
+            .sample(shop_pt(x, 990.0))
+            .into_iter()
+            .max()
+            .unwrap_or(0)
+    };
+    let is_white = |x| close(frame.sample(shop_pt(x, 990.0)), [255; 3], 25);
     is_white(873.0) && is_white(1127.0) && brightest(850.0) < 170 && brightest(1155.0) < 170
 }
 
@@ -49,7 +55,7 @@ fn has_page_arrows(frame: &Frame) -> bool {
 pub fn crate_panels_ready(frame: &Frame) -> bool {
     [110.0, 460.0]
         .iter()
-        .all(|&x| close(frame.sample(pt(x, 937.0)), VIEW_ALL_BLUE, 30))
+        .all(|&x| close(frame.sample(shop_pt(x, 937.0)), VIEW_ALL_BLUE, 30))
 }
 
 /// Three white boxes jump up and down above the "Loading ..." line.
@@ -86,7 +92,10 @@ pub fn detect(frame: &Frame) -> Screen {
     {
         return Screen::UpgradeTree;
     }
-    if is(1910.0, 75.0, [245, 91, 93]) && is(1970.0, 130.0, [210, 42, 50]) && has_page_arrows(frame)
+    let shop = |x, y, color| close(frame.sample(shop_pt(x, y)), color, 30);
+    if shop(1910.0, 75.0, [245, 91, 93])
+        && shop(1970.0, 130.0, [210, 42, 50])
+        && has_page_arrows(frame)
     {
         return Screen::CrateShop;
     }
@@ -152,12 +161,12 @@ impl Button {
         match self {
             Button::OpenTree => pt(998.0, 985.0),
             Button::TreeExit => pt(845.0, 945.0),
-            Button::CrateNext => pt(1127.0, 990.0),
-            Button::CratePrev => pt(873.0, 990.0),
-            Button::CrateBuy => pt(1706.0, 632.0),
+            Button::CrateNext => shop_pt(1127.0, 990.0),
+            Button::CratePrev => shop_pt(873.0, 990.0),
+            Button::CrateBuy => shop_pt(1706.0, 632.0),
             // Left of the middle, away from the Robux buttons on the right.
-            Button::CrateClaim => pt(1640.0, 622.0),
-            Button::CrateClose => pt(1940.0, 100.0),
+            Button::CrateClaim => shop_pt(1640.0, 622.0),
+            Button::CrateClose => shop_pt(1940.0, 100.0),
         }
     }
 }
@@ -165,10 +174,10 @@ impl Button {
 /// Areas that cost real money. No click may ever land in one.
 pub fn robux_zones(screen: Screen) -> &'static [Region] {
     const CRATE_SHOP: &[Region] = &[
-        region(1500.0, 712.0, 1912.0, 802.0), // buy this crate with Robux
-        region(376.0, 176.0, 556.0, 238.0),   // restock now with Robux
+        shop_region(1500.0, 712.0, 1912.0, 802.0), // buy this crate with Robux
+        shop_region(376.0, 176.0, 556.0, 238.0),   // restock now with Robux
         // Skip and Luck Boost buttons. These are green and blue as well as pink.
-        region(1760.0, 520.0, 1912.0, 812.0),
+        shop_region(1760.0, 520.0, 1912.0, 812.0),
     ];
     match screen {
         Screen::CrateShop => CRATE_SHOP,
@@ -192,7 +201,7 @@ pub fn check_click(frame: &Frame, button: Button) -> Result<()> {
     if button == Button::CrateBuy {
         // Both ends of the pill must be gem-button green, not grey (sold out) or pink.
         for x in [1540.0, 1880.0] {
-            let color = frame.sample(pt(x, 632.0));
+            let color = frame.sample(shop_pt(x, 632.0));
             if !is_green_button(color) {
                 bail!("the gem Buy button is not green here (found {color:?}); it may be sold out");
             }
@@ -203,8 +212,8 @@ pub fn check_click(frame: &Frame, button: Button) -> Result<()> {
 
 /// Claim Worker and Buy look alike, but only Buy has the wide Robux button below it.
 pub fn is_claim_button(frame: &Frame) -> bool {
-    let green = |x| is_green_button(frame.sample(pt(x, 622.0)));
-    let pink = |x| is_robux_pink(frame.sample(pt(x, 757.0)));
+    let green = |x| is_green_button(frame.sample(shop_pt(x, 622.0)));
+    let pink = |x| is_robux_pink(frame.sample(shop_pt(x, 757.0)));
     green(1540.0) && green(1880.0) && !pink(1540.0) && !pink(1640.0)
 }
 
@@ -213,7 +222,7 @@ pub fn check_point(frame: &Frame, screen: Screen, p: Point) -> Result<()> {
         bail!("({}, {}) is inside a Robux button", p.x, p.y);
     }
     // Catches a Robux button that moved, for example at another aspect ratio.
-    let around = region(p.x - 40.0, p.y - 14.0, p.x + 40.0, p.y + 14.0);
+    let around = Region::around(p, 40.0, 14.0);
     if frame.fraction(around, is_robux_pink) > 0.3 {
         bail!("({}, {}) looks like a Robux button", p.x, p.y);
     }

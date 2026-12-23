@@ -1,6 +1,7 @@
 //! Reads game information: pins and money on the main view, offers in the crate shop.
 
-use crate::frame::{Frame, Point, REF_H, Region, Rgb, pt, region};
+use crate::config::CRATES;
+use crate::frame::{Frame, Point, REF_H, Region, Rgb, pt, region, shop_pt, shop_region};
 use crate::ocr::{Ink, Ocr, Word, join, rows};
 use crate::parse;
 use crate::screen::{Screen, crate_panels_ready, detect, is_claim_button, is_green_button};
@@ -289,7 +290,7 @@ fn currency(ocr: &Ocr, frame: &Frame, area: Region, color: Rgb) -> Result<Option
 /// The shop centers money and gems together, so the gems move sideways. This looks
 /// at the whole bar and picks the blue number, which can never cut off a digit.
 pub fn shop_gems(ocr: &Ocr, frame: &Frame) -> Result<Option<f64>> {
-    const BAR: Region = region(560.0, 45.0, 1500.0, 118.0);
+    const BAR: Region = shop_region(560.0, 45.0, 1500.0, 118.0);
     let is_blue = |[r, g, b]: Rgb| b > 200 && g > 140 && r < 130;
     let mut found = None;
     for ink in [Ink::OnDark, Ink::Color(GEM_BLUE)] {
@@ -298,7 +299,7 @@ pub fn shop_gems(ocr: &Ocr, frame: &Frame) -> Result<Option<f64>> {
             .iter()
             .filter(|w| {
                 let (l, t) = (BAR.l + w.x, BAR.t + w.y);
-                frame.fraction(region(l, t, l + w.w, t + w.h), is_blue) > 0.2
+                frame.fraction(shop_region(l, t, l + w.w, t + w.h), is_blue) > 0.2
             })
             // The gem icon on the left is blue too, and is sometimes read as a "4".
             .filter(|w| w.text.len() > 1)
@@ -355,14 +356,14 @@ pub enum CratePage {
 
 /// The "2 / 6" at the bottom of the shop.
 pub fn page_number(ocr: &Ocr, frame: &Frame) -> Result<Option<(u32, u32)>> {
-    let text = ocr.text(frame, region(935.0, 962.0, 1065.0, 1018.0), Ink::White)?;
+    let text = ocr.text(frame, shop_region(935.0, 962.0, 1065.0, 1018.0), Ink::White)?;
     Ok(header_counts(&text).filter(|(page, total)| (1..=*total).contains(page)))
 }
 
 /// "5 min" is so short that OCR misses it at some sizes, so try a few.
 fn open_seconds(ocr: &Ocr, frame: &Frame) -> Result<Option<u32>> {
     for scale in [3.0, 2.0, 4.0, 1.5] {
-        let area = region(1670.0, 405.0, 1900.0, 462.0);
+        let area = shop_region(1670.0, 405.0, 1900.0, 462.0);
         let words = ocr.words_scaled(frame, area, Ink::White, scale)?;
         if let Some(seconds) = parse::duration(&join(&words)) {
             return Ok(Some(seconds));
@@ -372,24 +373,40 @@ fn open_seconds(ocr: &Ocr, frame: &Frame) -> Result<Option<u32>> {
 }
 
 pub fn restock_seconds(ocr: &Ocr, frame: &Frame) -> Result<Option<u32>> {
-    let text = ocr.text(frame, region(260.0, 185.0, 374.0, 230.0), Ink::White)?;
+    let text = ocr.text(frame, shop_region(260.0, 185.0, 374.0, 230.0), Ink::White)?;
     Ok(parse::clock(&text))
+}
+
+/// The name of the crate, and how far down it is. OCR misses the first word at some sizes,
+/// so try a few until it is a crate I know.
+fn crate_title(ocr: &Ocr, frame: &Frame) -> Result<Option<(String, f32)>> {
+    // The right panel changes height with its contents, so its title moves too.
+    let area = shop_region(1490.0, 305.0, 1925.0, 445.0);
+    let mut unknown = None;
+    for scale in [3.0, 2.0, 4.0, 1.5] {
+        let title = rows(ocr.words_scaled(frame, area, Ink::OnDark, scale)?)
+            .iter()
+            .map(|row| (join(row), area.t + row[0].y + row[0].h / 2.0))
+            .find(|(text, _)| text.ends_with("Crate"));
+        let Some((text, y)) = title else {
+            continue;
+        };
+        let name = parse::known_crate(&text);
+        if CRATES.contains(&name.as_str()) {
+            return Ok(Some((name, y)));
+        }
+        unknown.get_or_insert((name, y));
+    }
+    Ok(unknown)
 }
 
 pub fn crate_page(ocr: &Ocr, frame: &Frame) -> Result<CratePage> {
     if crate_panels_ready(frame) {
-        // The right panel changes height with its contents, so its title moves too.
-        let title = region(1490.0, 305.0, 1925.0, 445.0);
-        let name = rows(ocr.words(frame, title, Ink::OnDark)?)
-            .iter()
-            .map(|row| (join(row), title.t + row[0].y + row[0].h / 2.0))
-            .find(|(text, _)| text.ends_with("Crate"));
-        let Some((name, title_y)) = name else {
+        let Some((name, title_y)) = crate_title(ocr, frame)? else {
             return Ok(CratePage::NotReady);
         };
-        let name = parse::known_crate(&name);
         if is_claim_button(frame) {
-            let button = region(1540.0, 592.0, 1755.0, 655.0);
+            let button = shop_region(1540.0, 592.0, 1755.0, 655.0);
             let text = ocr.text(frame, button, Ink::White)?.to_lowercase();
             return Ok(if text.contains("claim") {
                 CratePage::Ready { name }
@@ -402,14 +419,14 @@ pub fn crate_page(ocr: &Ocr, frame: &Frame) -> Result<CratePage> {
             return Ok(CratePage::Offer(CrateOffer { name, ..offer }));
         }
         // Always one line below the title. A queued crate says "Queued" in front of it.
-        let line = region(1490.0, title_y + 60.0, 1925.0, title_y + 122.0);
+        let line = shop_region(1490.0, title_y + 60.0, 1925.0, title_y + 122.0);
         let timer = ocr.text(frame, line, Ink::White)?;
         return Ok(CratePage::Opening {
             name,
             seconds_left: timer.split_whitespace().find_map(parse::clock),
         });
     }
-    let title = ocr.text(frame, region(835.0, 370.0, 1280.0, 460.0), Ink::White)?;
+    let title = ocr.text(frame, shop_region(835.0, 370.0, 1280.0, 460.0), Ink::White)?;
     if title.to_lowercase().contains("locked") {
         return Ok(CratePage::Locked);
     }
@@ -417,14 +434,19 @@ pub fn crate_page(ocr: &Ocr, frame: &Frame) -> Result<CratePage> {
 }
 
 pub fn crate_offer(ocr: &Ocr, frame: &Frame) -> Result<CrateOffer> {
-    let text = |l, t, r, b, ink| ocr.text(frame, region(l, t, r, b), ink);
+    let text = |l, t, r, b, ink| ocr.text(frame, shop_region(l, t, r, b), ink);
     Ok(CrateOffer {
         name: text(1490.0, 312.0, 1925.0, 368.0, Ink::OnDark)?,
         open_seconds: open_seconds(ocr, frame)?,
-        price: number(ocr, frame, region(1600.0, 605.0, 1890.0, 658.0), Ink::White)?,
+        price: number(
+            ocr,
+            frame,
+            shop_region(1600.0, 605.0, 1890.0, 658.0),
+            Ink::White,
+        )?,
         buyable: [1540.0, 1880.0]
             .iter()
-            .all(|&x| is_green_button(frame.sample(pt(x, 632.0)))),
+            .all(|&x| is_green_button(frame.sample(shop_pt(x, 632.0)))),
         page: page_number(ocr, frame)?,
         restock_seconds: restock_seconds(ocr, frame)?,
         gems: shop_gems(ocr, frame)?,

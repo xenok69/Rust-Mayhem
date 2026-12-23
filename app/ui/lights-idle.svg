@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1620" height="112" viewBox="0 0 1620 112">
+<defs>
+  <g id="L"><path fill="#ffe2a6" d="M0-9L18 0 0 9-18 0z"/><path fill="#ffa63d" d="M-18 0 0 9v18l-18-9z"/><path fill="#d9771e" d="M18 0 0 9v18l18-9z"/></g>
+  <radialGradient id="glow"><stop stop-color="#ffa63d" stop-opacity=".55"/><stop offset="1" stop-color="#ffa63d" stop-opacity="0"/></radialGradient>
+</defs>
+  <circle cx="612" cy="88" r="46" fill="url(#glow)"/>
+  <circle cx="720" cy="88" r="46" fill="url(#glow)"/>
+  <circle cx="792" cy="88" r="46" fill="url(#glow)"/>
+  <circle cx="900" cy="88" r="46" fill="url(#glow)"/>
+  <use href="#L" x="612" y="82"/>
+  <use href="#L" x="720" y="82"/>
+  <use href="#L" x="792" y="82"/>
+  <use href="#L" x="900" y="82"/>
+</svg>

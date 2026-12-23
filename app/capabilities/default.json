@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "The windows may only listen to events and call this app's own commands.",
+  "windows": ["main", "overlay"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}

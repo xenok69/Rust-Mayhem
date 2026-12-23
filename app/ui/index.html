@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rust Mayhem</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="mock.js" defer></script>
+  <script src="time.js" defer></script>
+  <script src="main.js" defer></script>
+</head>
+<body>
+  <!-- Icons. Use one with <svg class="icon"><use href="#i-name"/></svg>. -->
+  <svg hidden>
+    <symbol id="i-money" viewBox="0 0 24 24"><path d="M3 6h18v12H3z" fill="currentColor"/><path d="M9 9h6v6H9zM5 8h2v2H5zM17 14h2v2h-2z" fill="#2c5200"/></symbol>
+    <symbol id="i-gem" viewBox="0 0 24 24"><path d="M12 2 21 8v8l-9 6-9-6V8z" fill="currentColor"/><path d="M12 2 21 8l-9 4-9-4z" fill="#b9dfff"/><path d="M12 12v10l9-6V8z" fill="#2b7fc9"/></symbol>
+    <symbol id="i-crate" viewBox="0 0 24 24"><path d="M12 2 22 7v10l-10 5L2 17V7z" fill="#c9742a"/><path d="M12 2 22 7l-10 5L2 7z" fill="#ffc27a"/><path d="M12 12v10l10-5V7z" fill="#96501a"/><path d="M6 9v10l2 1V10zM16 10v10l2-1V9z" fill="#ffc27a" opacity=".55"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><path d="M7 11V8a5 5 0 0 1 10 0v3" fill="none" stroke="currentColor" stroke-width="3"/><path d="M4 10h16v11H4z" fill="currentColor"/><path d="M11 13h2v5h-2z" fill="#1b1f45"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M6 4v16l14-8z" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M5 4h5v16H5zM14 4h5v16h-5z" fill="currentColor"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></symbol>
+    <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5M8 12h8" fill="none" stroke="currentColor" stroke-width="2.5"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="m5 15 7-7 7 7" fill="none" stroke="currentColor" stroke-width="3.5"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="m5 9 7 7 7-7" fill="none" stroke="currentColor" stroke-width="3.5"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="3"/></symbol>
+    <symbol id="i-grip" viewBox="0 0 24 24"><path d="M7 4h3v3H7zM14 4h3v3h-3zM7 10.5h3v3H7zM14 10.5h3v3h-3zM7 17h3v3H7zM14 17h3v3h-3z" fill="currentColor"/></symbol>
+  </svg>
+
+  <header>
+    <div class="town"></div>
+    <div class="town lights" data-light="idle"></div>
+    <div class="town lights" data-light="crates"></div>
+    <div class="town lights" data-light="upgrades"></div>
+    <div class="brand">
+      <h1>Rust Mayhem</h1>
+      <p id="status" role="status">Loading</p>
+    </div>
+    <div class="control">
+      <button id="pause" type="button" title="F2 works in Roblox and in this window" hidden>
+        <svg class="icon"><use href="#i-pause"/></svg>
+        <span>Pause</span>
+        <kbd>F2</kbd>
+      </button>
+      <button id="run" type="button" disabled>
+        <svg class="icon"><use href="#i-play"/></svg>
+        <span>Start</span>
+        <kbd>F1</kbd>
+      </button>
+    </div>
+  </header>
+
+  <dl class="stats">
+    <div class="money"><dt>Money</dt><dd><svg class="icon"><use href="#i-money"/></svg><span id="money"></span></dd></div>
+    <div class="gems"><dt>Gems</dt><dd><svg class="icon"><use href="#i-gem"/></svg><span id="gems"></span></dd></div>
+    <div><dt>Upgrades bought</dt><dd id="upgrades-bought"></dd></div>
+    <div><dt>Crates bought</dt><dd id="crates-bought"></dd></div>
+    <div><dt>Next crate visit</dt><dd id="next-visit"></dd></div>
+  </dl>
+
+  <div id="notice" role="alert" hidden>
+    <p></p>
+    <button type="button"></button>
+  </div>
+
+  <main id="panels" inert>
+    <section aria-labelledby="upgrades-title">
+      <div class="title">
+        <input type="checkbox" role="switch" id="upgrades-enabled" aria-labelledby="upgrades-title">
+        <h2 id="upgrades-title">Upgrades</h2>
+        <button id="scan" class="small" type="button"><svg class="icon"><use href="#i-scan"/></svg><span>Scan pins</span></button>
+      </div>
+      <ol id="goals"></ol>
+      <div id="no-goals" class="empty" hidden>
+        <span class="hex"></span>
+        <h3>No upgrades yet</h3>
+        <p>Pin upgrades in the game and close its menus. Then press Scan pins or Start, and drag the list into the order you want to buy.</p>
+      </div>
+    </section>
+
+    <section aria-labelledby="crates-title">
+      <div class="title">
+        <input type="checkbox" role="switch" id="crates-enabled" aria-labelledby="crates-title">
+        <h2 id="crates-title">Crates</h2>
+      </div>
+      <div class="scroll">
+        <div id="no-route" class="help" hidden>
+          <h3>Show the macro the way to the shop</h3>
+          <p>Run this in the project folder. Walk to the crate shop, press E, then press F9.</p>
+          <code></code>
+        </div>
+        <div class="limits">
+          <label>Gems to keep <input id="gem-reserve" type="text" autocomplete="off" spellcheck="false" aria-describedby="limits-error"></label>
+          <label>Most per visit <input id="max-crates" type="text" inputmode="numeric" autocomplete="off" aria-describedby="limits-error"></label>
+          <p id="limits-error" role="alert"></p>
+        </div>
+        <ul id="crates"></ul>
+      </div>
+    </section>
+
+    <section id="discord" aria-labelledby="discord-title">
+      <div class="title">
+        <input type="checkbox" role="switch" id="discord-enabled" aria-labelledby="discord-title">
+        <h2 id="discord-title">Discord</h2>
+      </div>
+      <div class="scroll">
+        <div class="field">
+          <label for="webhook">Webhook link</label>
+          <input id="webhook" type="password" autocomplete="off" spellcheck="false" placeholder="https://discord.com/api/webhooks/..." aria-describedby="webhook-error webhook-help">
+          <p id="webhook-error" role="alert"></p>
+          <p id="webhook-help">In Discord, open the channel's settings, then Integrations, then Webhooks. Keep the link private: anyone who has it can post in the channel.</p>
+        </div>
+        <h3>Send a message when</h3>
+        <ul>
+          <li><label>The macro starts or stops <input type="checkbox" role="switch" data-discord="starts"></label></li>
+          <li><label>Something goes wrong <input type="checkbox" role="switch" data-discord="problems"></label></li>
+          <li><label>An upgrade is bought <input type="checkbox" role="switch" data-discord="upgrades"></label></li>
+          <li><label>A crate is bought <input type="checkbox" role="switch" data-discord="crates"></label></li>
+          <li><label>A crate is opened, with a screenshot <input type="checkbox" role="switch" data-discord="unboxings"></label></li>
+          <li><label>A cutscene plays, with a screenshot <input type="checkbox" role="switch" data-discord="cutscenes"></label></li>
+        </ul>
+        <h3>Ping for rare cutscenes</h3>
+        <div class="pings">
+          <label class="wide">Your Discord user ID <input id="user-id" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678" aria-describedby="pings-error pings-help"></label>
+          <label>Ping yourself from 1 in <input id="ping-me" type="text" autocomplete="off" spellcheck="false" placeholder="Never" aria-describedby="pings-error pings-help"></label>
+          <label>Ping @everyone from 1 in <input id="ping-everyone" type="text" autocomplete="off" spellcheck="false" placeholder="Never" aria-describedby="pings-error pings-help"></label>
+          <p id="pings-error" role="alert"></p>
+          <p id="pings-help">At least 1M for yourself and 100M for @everyone. Leave one empty to never ping. For your ID, turn on Developer Mode in Discord's advanced settings, then right-click your name and copy it.</p>
+        </div>
+        <h3>Tidy channel</h3>
+        <ul>
+          <li><label>Keep only the latest message each for crates, upgrades and the status <input type="checkbox" role="switch" data-discord="live_status"></label></li>
+        </ul>
+        <div class="test">
+          <button id="discord-test" class="small" type="button">Test message</button>
+          <button id="screenshot-test" class="small" type="button" title="Sends what is on screen in Roblox right now">Test screenshot</button>
+          <p id="discord-result" role="status"></p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <section class="activity" aria-labelledby="log-title">
+    <div class="title">
+      <h2 id="log-title">Activity</h2>
+      <p id="saved" role="status"></p>
+      <label title="A small window at the top of the screen, while the macro runs">
+        <input type="checkbox" role="switch" id="overlay" disabled>
+        Show on screen
+      </label>
+    </div>
+    <ol id="log" role="log" tabindex="0" aria-labelledby="log-title"></ol>
+  </section>
+
+  <p id="announce" class="hidden-text" aria-live="polite"></p>
+</body>
+</html>

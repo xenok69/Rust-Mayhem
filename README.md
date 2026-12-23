@@ -1,0 +1,92 @@
+# Rust Mayhem
+
+A Windows macro for the Roblox game Block Mayhem. It buys your pinned upgrades, visits the crate shop at every restock, and tells you on Discord what it did.
+
+> [!WARNING]
+> **Change these settings in Block Mayhem first.** Open them at the top left, next to the Roblox icon.
+>
+> - **Interface:** set **HUD Scale** to **75%**. The macro needs this to find the buttons.
+> - **World:** turning off other players is recommended.
+>
+> The macro has only been tested on a 2K screen (2560 × 1440) with 75% HUD Scale.
+
+![The control panel](docs/panel.png)
+
+It only looks at the Roblox window and uses the mouse and keyboard, like a player would. It does not read or change the game's memory.
+
+## What it does
+
+- **Upgrades:** buys the upgrades you pinned in the game, in the order you choose.
+- **Crates:** walks to the shop, buys the crates you picked, opens them and claims the workers. You decide how many gems to keep.
+- **In between:** holds the space bar while there is nothing to do, and leaves you alone for 15 seconds after you click or scroll.
+- **Never spends Robux:** crates that cost Robux are locked in the list, and it checks for Robux buttons before it clicks to buy.
+- **Discord:** sends purchases, the crates in stock, problems, and screenshots of unboxings and cutscenes. It can ping you for rare blocks.
+
+## Install
+
+You need Windows 10 or 11 and the Roblox app.
+
+1. Download `Rust Mayhem.exe` from the Releases page.
+2. Put it in a folder of its own. It saves its settings next to itself.
+3. Start it. Windows may warn you because the program is not signed. If you trust it, choose **More info**, then **Run anyway**.
+
+If the window does not open, install Microsoft's [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). Most computers already have it.
+
+## Use
+
+1. Open Block Mayhem, set HUD Scale to 75% (see the top of this page), pin the upgrades you want, and close the game's menus.
+2. Press **Scan pins** and drag the list into the order you want to buy.
+3. Switch on the crates you want and set how many gems to keep.
+4. Press **Start**.
+
+| Key | What it does |
+|---|---|
+| <kbd>F1</kbd> | Start |
+| <kbd>F2</kbd> | Pause or continue |
+| <kbd>F3</kbd> | Stop, in any window |
+
+Keep Roblox in front while it runs. The macro stops if you switch to another window.
+
+## Discord
+
+1. In Discord, open the channel's settings, then **Integrations**, then **Webhooks**, and create a webhook.
+2. Paste its link into the app and switch Discord on.
+3. Press **Test message** to see if it works.
+
+To get pinged for rare blocks, add your Discord user ID and a rarity: at least 1 in 1M for yourself and 1 in 100M for @everyone. For your ID, turn on Developer Mode in Discord's advanced settings, then right-click your name and copy it.
+
+**Never share `config.json`.** It contains your webhook link, and anyone who has that can post in your channel. To give the macro to a friend, send only the `.exe`.
+
+## If something does not work
+
+- **"Windows has no English OCR":** add English (United States) in the Windows language settings. The macro uses it to read the game's text.
+- **It misses the crate shop:** record your own walk. You need the source code for that, see below.
+- **It clicks in the wrong places:** check that HUD Scale is at 75%. Other screen sizes than 2K are untested and may not work.
+
+## Build it yourself
+
+You need [Rust](https://rustup.rs) with the Visual Studio C++ build tools.
+
+```powershell
+# Run it while working on it
+cargo run -p mayhem-app
+
+# Run the tests
+cargo test
+
+# Record your own walk to the crate shop: walk there, press E, then F9
+cargo run -- record crates
+```
+
+To make the `.exe` for sharing, run this in PowerShell 7. The result is `dist\Rust Mayhem.exe`.
+
+```powershell
+pwsh -ExecutionPolicy Bypass -File release.ps1
+```
+
+| Folder | What is in it |
+|---|---|
+| `src` | The macro: reading the screen, walking, clicking, Discord |
+| `app` | The control panel, made with [Tauri](https://tauri.app) |
+| `routes` | The recorded walk to the crate shop, which is built into the app |
+| `tests` | Tests that run on screenshots of the game |

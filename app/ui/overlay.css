@@ -1,0 +1,61 @@
+/* The small window above the game. Same look as style.css. The window itself is see-through
+   and lets clicks pass, so only the bar shows, as wide as its text. */
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+[hidden] { display: none !important; }
+
+body {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 8px;
+  overflow: hidden;
+  background: transparent;
+  color: #f5f4ff;
+  font: 600 15px/1.2 "Bahnschrift", "Segoe UI", sans-serif;
+  user-select: none;
+}
+
+/* overlay.js sets the width, so that opening, closing and every new text slide sideways.
+   Closing has to be done within OVERLAY_CLOSES in app/src/main.rs. */
+.pill {
+  flex: none;
+  display: flex;
+  justify-content: center;
+  width: 0;
+  overflow: hidden;
+  opacity: 0;
+  transition: width .35s cubic-bezier(.4, 0, .6, 1), opacity .06s .3s;
+}
+.pill.open { opacity: 1; transition: width .4s cubic-bezier(.2, .8, .2, 1), opacity .1s; }
+
+#bar { height: 38px; border-radius: 10px; background: #282e68; box-shadow: 0 4px 0 #11143a; }
+
+/* Keeps its full width while the bar around it is still growing or shrinking. */
+#content {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100vw - 16px);
+  padding: 0 14px;
+  white-space: nowrap;
+}
+
+/* A lantern that is lit while the macro runs. */
+i { flex: none; width: 11px; height: 11px; border-radius: 3px; background: #ffa63d; transition: background .3s; }
+.paused i, .stopped i { background: #8b93cf; }
+.problem i { background: #ff8a7d; }
+.problem #activity { color: #ffaca2; }
+
+#activity { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#visit { flex: none; padding-left: 10px; border-left: 2px solid #3b4390; color: #b9bfe9; }
+#visit span { color: #f5f4ff; font-variant-numeric: tabular-nums; }
+
+#hint { margin-top: 10px; border-radius: 6px; background: #11143ad9; }
+#hint-text { flex: none; padding: 2px 9px 3px; font-size: 13px; white-space: nowrap; }
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; }
+}

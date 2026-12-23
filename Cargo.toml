@@ -1,0 +1,46 @@
+[workspace]
+members = ["app"]
+
+[package]
+name = "rust-mayhem"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive"] }
+ctrlc = "3.5.4"
+image = { version = "0.25.10", default-features = false, features = ["webp", "png", "jpeg", "ico"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+strsim = "0.11.1"
+ureq = { version = "3.6.0", default-features = false, features = ["native-tls"] }
+windows = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_HiDpi", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_System_WinRT", "Media_Ocr", "Graphics_Imaging", "Storage_Streams", "Globalization", "Foundation", "Foundation_Collections"] }
+
+[profile.release]
+strip = true
+
+# Image code is very slow unoptimized; optimize it (and this crate) in debug builds too.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 0
+
+[profile.dev.package.image]
+opt-level = 3
+
+[profile.dev.package.image-webp]
+opt-level = 3
+
+[profile.dev.package.png]
+opt-level = 3
+
+[profile.dev.package.fdeflate]
+opt-level = 3
+
+[profile.dev.package.flate2]
+opt-level = 3
+
+[profile.dev.package.miniz_oxide]
+opt-level = 3

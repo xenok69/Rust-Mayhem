@@ -1,0 +1,5 @@
+/target
+/dist
+/config.json
+/discord_messages.json
+/debug

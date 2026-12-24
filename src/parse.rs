@@ -2,6 +2,17 @@
 
 use crate::config::CRATES;
 
+/// Every biome in the game.
+pub const BIOMES: [&str; 7] = [
+    "Overworld",
+    "Arctic",
+    "Golden",
+    "Glitch",
+    "Heaven",
+    "Hell",
+    "Void",
+];
+
 /// "9.019M" -> 9019000, "1,372" -> 1372
 pub fn amount(text: &str) -> Option<f64> {
     let text = text.trim().replace(',', "");
@@ -90,6 +101,11 @@ pub fn known_crate(read: &str) -> String {
     closest(read, CRATES.into_iter(), 0.8)
 }
 
+/// The same for biomes. New ones pass through.
+pub fn known_biome(read: &str) -> String {
+    closest(read, BIOMES.into_iter(), 0.6)
+}
+
 fn closest<'a>(read: &str, names: impl Iterator<Item = &'a str>, least: f64) -> String {
     let read_lower = read.to_lowercase();
     names
@@ -139,6 +155,17 @@ mod tests {
         // Must not be pulled towards each other.
         assert_eq!(known_name("Lunar"), "Lunar");
         assert_eq!(known_name("Nova"), "Nova");
+    }
+
+    #[test]
+    fn biome_names() {
+        for name in BIOMES {
+            assert_eq!(known_biome(name), name);
+        }
+        assert_eq!(known_biome("Vold"), "Void");
+        assert_eq!(known_biome("He11"), "He11"); // Too different to be sure.
+        assert_eq!(known_biome("Hel"), "Hell");
+        assert_eq!(known_biome("Brand New Biome"), "Brand New Biome");
     }
 
     #[test]

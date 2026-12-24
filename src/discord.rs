@@ -5,6 +5,7 @@ use crate::banner::with_commas;
 use crate::bot::{Event, Level, Stats, Stock, Task};
 use crate::config::{Alert, DiscordConfig, PING_EVERYONE_LEAST, PING_ME_LEAST};
 use crate::watch::Picture;
+use crate::web;
 use crate::window::GameWindow;
 use anyhow::{Context, Result, anyhow};
 use image::codecs::jpeg::JpegEncoder;
@@ -21,7 +22,6 @@ use std::thread::{self, JoinHandle, sleep};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use ureq::Agent;
 use ureq::http::{Request, Response};
-use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 // The same colors as the lights of the town in the app: lights-idle.svg and so on.
 const STATUS_ORANGE: u32 = 0xFFA63D;
@@ -355,12 +355,8 @@ struct Webhook {
 
 impl Webhook {
     fn new(url: &str) -> Self {
-        let tls = TlsConfig::builder()
-            .provider(TlsProvider::NativeTls)
-            .root_certs(RootCerts::PlatformVerifier)
-            .build();
         let agent = Agent::config_builder()
-            .tls_config(tls)
+            .tls_config(web::tls())
             .http_status_as_error(false)
             .max_redirects(0)
             .max_redirects_will_error(false)
@@ -608,6 +604,7 @@ impl Discord {
             Event::Pins(_)
                 | Event::GoalsChanged(_)
                 | Event::CrateSeen(_)
+                | Event::Biome { .. }
                 | Event::Log {
                     level: Level::Info | Level::Success,
                     ..

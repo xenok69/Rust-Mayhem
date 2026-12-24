@@ -2,4 +2,5 @@
 /dist
 /config.json
 /discord_messages.json
+/history*.json
 /debug

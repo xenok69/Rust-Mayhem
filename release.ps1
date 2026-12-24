@@ -1,4 +1,5 @@
 # Builds the app for sharing: dist\Rust Mayhem.exe
+# Change the version at the top of Cargo.toml first.
 #   pwsh -ExecutionPolicy Bypass -File release.ps1
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
@@ -15,6 +16,12 @@ $flags = @(
     "--remap-path-prefix=$cargoHome=cargo"
     "--remap-path-prefix=$PSScriptRoot=rust-mayhem"
 )
+
+# Cargo.lock has the version too.
+cargo update --workspace --quiet
+if ($LASTEXITCODE -ne 0) { throw "Cargo.lock could not be updated." }
+$packages = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages
+$version = "v" + ($packages | Where-Object name -eq "mayhem-app").version
 
 $before = $env:CARGO_ENCODED_RUSTFLAGS
 try {
@@ -42,4 +49,5 @@ try {
 } catch [IO.IOException] {
     throw "dist\Rust Mayhem.exe is still open. Close it and run this again."
 }
-Write-Host "Done: dist\Rust Mayhem.exe"
+Write-Host "Done: dist\Rust Mayhem.exe is $version"
+Write-Host "On GitHub, begin the name of the release with $version, or the app will not find it."

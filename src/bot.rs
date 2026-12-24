@@ -8,6 +8,7 @@ use crate::hud::{self, CrateOffer, CratePage, Pin, PinsPanel};
 use crate::idle;
 use crate::input::{Input, Interrupted, Key, LostFocus, Stop};
 use crate::ocr::Ocr;
+use crate::pictures;
 use crate::plan::{self, Choice, Tour};
 use crate::route::Route;
 use crate::screen::{self, Button, Screen};
@@ -123,6 +124,10 @@ pub enum Event {
         rarity: Option<u64>,
         #[serde(skip)]
         picture: Option<Picture>,
+    },
+    /// The game loaded this biome.
+    Biome {
+        name: String,
     },
     /// A worker was claimed. `None` if the screen never showed which one.
     Unboxed {
@@ -243,7 +248,6 @@ fn play(
         goals_matched: false,
         unknown_since: None,
         failures: Vec::new(),
-        failure_pictures: 0,
         visit_bought: 0,
         in_stock_until: HashMap::new(),
     };
@@ -307,7 +311,6 @@ struct Bot<'a> {
     unknown_since: Option<Instant>,
     /// When something went wrong recently, not counting cutscenes and loading screens.
     failures: Vec<Instant>,
-    failure_pictures: u32,
     /// Crates bought in this visit. Kept when the visit is interrupted, so that the
     /// limit per visit still holds when it starts again.
     visit_bought: u32,
@@ -385,12 +388,7 @@ impl Bot<'_> {
     }
 
     fn save_picture(&self) -> Option<String> {
-        let frame = self.input.window.capture().ok()?;
-        let time = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
-        let file = format!("debug/{time}.png");
-        std::fs::create_dir_all("debug").ok()?;
-        frame.image.save(&file).ok()?;
-        Some(file)
+        pictures::save(&self.input.window.capture().ok()?.image)
     }
 
     /// Works out what there is to do, before anything touches the game.
@@ -519,11 +517,7 @@ impl Bot<'_> {
             return Err(error.context("too many problems in ten minutes, the last one"));
         }
         let mut text = format!("{error}, trying again ({count} of {MAX_FAILURES})");
-        // A whole night of pictures would fill the disk.
-        if self.failure_pictures < 20
-            && let Some(picture) = self.save_picture()
-        {
-            self.failure_pictures += 1;
+        if let Some(picture) = self.save_picture() {
             text += &format!(". Picture: {picture}");
         }
         self.log(Level::Warning, text);
@@ -813,7 +807,7 @@ impl Bot<'_> {
                 // The visit stays due, so the next loop tries again after the other tasks.
                 text += ", trying again in the next loop";
             }
-            // The first miss usually shows the problem; more pictures would only fill the disk.
+            // The first miss usually shows the problem; more would only push out others.
             if self.missed_loops == 1
                 && let Some(picture) = self.save_picture()
             {
@@ -843,7 +837,9 @@ impl Bot<'_> {
                     filled.insert(number);
                 }
                 match page {
-                    CratePage::Offer(offer) => {
+                    CratePage::Offer(mut offer) => {
+                        // The page itself may not have been readable a second time.
+                        offer.page = Some((number, total));
                         restock = offer.restock_seconds.or(restock);
                         self.stats.gems = offer.gems.or(self.stats.gems);
                         (self.emit)(Event::CrateSeen(offer.clone()));

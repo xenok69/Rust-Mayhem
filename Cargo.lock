@@ -1795,7 +1795,7 @@ dependencies = [
 
 [[package]]
 name = "mayhem-app"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rust-mayhem",
  "serde",
@@ -2576,7 +2576,7 @@ dependencies = [
 
 [[package]]
 name = "rust-mayhem"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -2584,6 +2584,7 @@ dependencies = [
  "image",
  "serde",
  "serde_json",
+ "sha2",
  "strsim",
  "ureq",
  "windows 0.101.0",

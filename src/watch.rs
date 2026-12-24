@@ -1,5 +1,5 @@
-//! Watches the game for things worth telling the player about: cutscenes, and what comes
-//! out of a crate. It only looks and never touches the game, and it runs on its own thread
+//! Watches the game for things worth telling the player about: cutscenes, biomes, and what
+//! comes out of a crate. It only looks and never touches the game, and it runs on its own thread
 //! so that it misses nothing while the macro is busy walking or clicking.
 
 use crate::banner::{self, Worker, with_commas};
@@ -26,6 +26,8 @@ const TEXT_OUTLASTS_BARS: Duration = Duration::from_secs(6);
 const TEXT_IS_GONE: Duration = Duration::from_secs(3);
 /// A claim that is not over by now went wrong.
 const CLAIM_TAKES: Duration = Duration::from_secs(45);
+/// A loading screen that was not seen for this long is over.
+const LOADING_IS_OVER: Duration = Duration::from_secs(3);
 
 /// A screenshot that is cheap to pass around.
 #[derive(Clone, PartialEq)]
@@ -120,6 +122,21 @@ impl Cutscene {
     }
 }
 
+impl Loading {
+    fn tell_at_end(self) -> Option<Event> {
+        if self.told {
+            return None;
+        }
+        Some(match most_common(&self.names) {
+            Some((name, _)) => Event::Biome { name },
+            None => Event::Log {
+                level: Level::Info,
+                text: "Could not read which biome loaded".into(),
+            },
+        })
+    }
+}
+
 /// The most common value and how often it is there. The latest one wins a tie.
 fn most_common<T: Clone + PartialEq>(values: &[T]) -> Option<(T, usize)> {
     let count = |v: &T| values.iter().filter(|other| *other == v).count();
@@ -129,11 +146,19 @@ fn most_common<T: Clone + PartialEq>(values: &[T]) -> Option<(T, usize)> {
         .max_by_key(|(_, n)| *n)
 }
 
+/// One loading screen.
+struct Loading {
+    last_seen: Instant,
+    names: Vec<String>,
+    told: bool,
+}
+
 pub struct Watcher<'a> {
     /// `None` without the language pack. Cutscenes are then noticed by their bars alone.
     ocr: Option<Ocr>,
     claims: &'a Claims,
     cutscene: Option<Cutscene>,
+    loading: Option<Loading>,
     /// The last reading of a worker. The text moves at first, so it takes two equal ones.
     worker: Option<(Worker, Picture)>,
 }
@@ -144,6 +169,7 @@ impl<'a> Watcher<'a> {
             ocr,
             claims,
             cutscene: None,
+            loading: None,
             worker: None,
         }
     }
@@ -155,7 +181,42 @@ impl<'a> Watcher<'a> {
         let mut events = Vec::new();
         events.extend(self.see_worker(&frame, screen, &picture, now)?);
         events.extend(self.see_cutscene(&frame, screen, &picture, now)?);
+        events.extend(self.see_loading(&frame, screen, now)?);
         Ok(events)
+    }
+
+    /// Reports each loading screen once: after reading the same name twice, or else when it
+    /// is over.
+    fn see_loading(
+        &mut self,
+        frame: &Frame,
+        screen: Screen,
+        now: Instant,
+    ) -> Result<Option<Event>> {
+        // Without the language pack there is no name to report.
+        let Some(ocr) = &self.ocr else {
+            return Ok(None);
+        };
+        if screen != Screen::Loading {
+            let over = self.loading.as_ref().is_some_and(|loading| {
+                now.saturating_duration_since(loading.last_seen) > LOADING_IS_OVER
+            });
+            let ended = if over { self.loading.take() } else { None };
+            return Ok(ended.and_then(Loading::tell_at_end));
+        }
+        let loading = self.loading.get_or_insert_with(|| Loading {
+            last_seen: now,
+            names: Vec::new(),
+            told: false,
+        });
+        loading.last_seen = now;
+        if loading.told {
+            return Ok(None);
+        }
+        loading.names.extend(banner::biome(ocr, frame)?);
+        let certain = most_common(&loading.names).filter(|(_, count)| *count >= 2);
+        loading.told = certain.is_some();
+        Ok(certain.map(|(name, _)| Event::Biome { name }))
     }
 
     fn see_worker(
@@ -290,6 +351,7 @@ impl<'a> Watcher<'a> {
                 picture: Some(picture),
             });
         }
+        events.extend(self.loading.take().and_then(Loading::tell_at_end));
         if let Some(mut scene) = self.cutscene.take()
             && scene.told.is_none()
             && scene.last_text.is_some()
@@ -311,6 +373,7 @@ fn describe(event: &Event) -> Option<(Level, String)> {
             };
             Some((Level::Success, text))
         }
+        Event::Biome { name } => Some((Level::Info, format!("Biome: {name}"))),
         Event::Unboxed {
             crate_name, worker, ..
         } => Some(match worker {

@@ -20,6 +20,7 @@ It only looks at the Roblox window and uses the mouse and keyboard, like a playe
 - **Crates:** walks to the shop, buys the crates you picked, opens them and claims the workers. You decide how many gems to keep.
 - **In between:** holds the space bar while there is nothing to do, and leaves you alone for 15 seconds after you click or scroll.
 - **Never spends Robux:** crates that cost Robux are locked in the list, and it checks for Robux buttons before it clicks to buy.
+- **Stats:** remembers the last 20 sessions: runtime, purchases, biomes, the last 10 cutscenes, and how many of each crate the shop had. Click a number at the top of the app to see what is behind it.
 - **Discord:** sends purchases, the crates in stock, problems, and screenshots of unboxings and cutscenes. It can ping you for rare blocks.
 
 ## Install
@@ -27,8 +28,10 @@ It only looks at the Roblox window and uses the mouse and keyboard, like a playe
 You need Windows 10 or 11 and the Roblox app.
 
 1. Download `Rust Mayhem.exe` from the Releases page.
-2. Put it in a folder of its own. It saves its settings next to itself.
+2. Put it in a folder of its own. It saves its settings and stats next to itself.
 3. Start it. Windows may warn you because the program is not signed. If you trust it, choose **More info**, then **Run anyway**.
+
+After that, the app updates itself. It looks for a new version on GitHub when it starts, asks you, and replaces its own file. Your settings and stats stay. For pre-releases there is only a small note next to the version.
 
 If the window does not open, install Microsoft's [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). Most computers already have it.
 
@@ -50,10 +53,10 @@ Keep Roblox in front while it runs. The macro stops if you switch to another win
 ## Discord
 
 1. In Discord, open the channel's settings, then **Integrations**, then **Webhooks**, and create a webhook.
-2. Paste its link into the app and switch Discord on.
+2. Paste its link into the **Discord** tab of the app and switch Discord on.
 3. Press **Test message** to see if it works.
 
-For a single crate or upgrade, press the robot button at the top right of **Crates** or **Upgrades**. For each crate you can choose what happens when the shop sells it and when the macro buys it, and for each upgrade what happens when the macro buys it: nothing, a message or a ping for you. Only Pandora's Crate can also ping @everyone. Each of these messages has a screenshot, and a crate in stock is only reported once per restock.
+For a single crate or upgrade, press the robot button at the top right of **Crates** or **Upgrades** in the **Farm** tab. For each crate you can choose what happens when the shop sells it and when the macro buys it, and for each upgrade what happens when the macro buys it: nothing, a message or a ping for you. Only Pandora's Crate can also ping @everyone. Each of these messages has a screenshot, and a crate in stock is only reported once per restock.
 
 To get pinged for rare blocks, add your Discord user ID and a rarity: at least 1 in 1M for yourself and 1 in 100M for @everyone. For your ID, turn on Developer Mode in Discord's advanced settings, then right-click your name and copy it.
 
@@ -67,6 +70,7 @@ To get pinged for rare blocks, add your Discord user ID and a rarity: at least 1
   Add-WindowsCapability -Online -Name "Language.OCR~~~en-US~0.0.1.0"
   ```
 
+- **Something went wrong:** the macro saves a picture of the game in the `debug` folder next to it. It keeps the latest 10 and deletes older ones.
 - **It misses the crate shop:** record your own walk. You need the source code for that, see below.
 - **It clicks in the wrong places:** check that HUD Scale is at 75%. Other screen sizes than 2K are untested and may not work.
 
@@ -90,6 +94,14 @@ To make the `.exe` for sharing, run this in PowerShell 7. The result is `dist\Ru
 ```powershell
 pwsh -ExecutionPolicy Bypass -File release.ps1
 ```
+
+### Release a new version
+
+1. Change `version` at the top of `Cargo.toml`. That is the only place.
+2. Run `release.ps1`.
+3. Make a release on GitHub with the `.exe`, and begin its name with the same version: `v1.0.0` or `v1.0.0 - Public release`. The name of the tag does not matter.
+
+The app offers a release as an update if its version is higher. If you mark it as a pre-release, the app shows a small note instead of a prompt. The description of the release is shown as what is new.
 
 | Folder | What is in it |
 |---|---|

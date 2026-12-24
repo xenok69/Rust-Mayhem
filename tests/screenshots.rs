@@ -714,6 +714,36 @@ fn finds_no_big_letters_on_other_screens() {
     }
 }
 
+#[test]
+fn reads_the_biome_on_a_loading_screen() {
+    let ocr = Ocr::new().unwrap();
+    for name in ["loading", "live_loading"] {
+        for resize in SIZES {
+            let biome = banner::biome(&ocr, &resize(&load(name))).unwrap();
+            assert_eq!(biome.as_deref(), Some("Overworld"), "{name}");
+        }
+    }
+}
+
+#[test]
+fn reports_each_loading_screen_once() {
+    let mut names = vec!["world"];
+    names.extend(["loading"; 4]);
+    names.extend(["world"; 5]);
+    // This one shows too shortly to read it twice.
+    names.push("live_loading");
+    names.extend(["world"; 5]);
+    let seen = watch(&Claims::default(), &names);
+    let name = "Overworld".to_string();
+    let overworld = Event::Biome { name };
+    for (i, events) in seen.iter().enumerate() {
+        match i {
+            2 | 14 => assert_eq!(&events[..], std::slice::from_ref(&overworld), "{i}"),
+            _ => assert_eq!(events[..], [], "{i}"),
+        }
+    }
+}
+
 /// What the watcher reports for each of these pictures, one second apart.
 fn watch(claims: &Claims, names: &[&str]) -> Vec<Vec<Event>> {
     watch_with(claims, Some(Ocr::new().unwrap()), names)

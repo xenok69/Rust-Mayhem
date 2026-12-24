@@ -5,20 +5,24 @@
 use rust_mayhem::bot::{self, Event, Level};
 use rust_mayhem::config::{Config, ROBUX_CRATES};
 use rust_mayhem::discord::{self, Discord};
+use rust_mayhem::history::{Clock, History};
 use rust_mayhem::hud::Pin;
 use rust_mayhem::input::{self, Hotkey, Stop};
 use rust_mayhem::language_pack::{self, Progress};
 use rust_mayhem::ocr::Ocr;
+use rust_mayhem::pictures;
 use rust_mayhem::route;
+use rust_mayhem::update::{self, News, Release, Version};
 use rust_mayhem::window::{self, GameWindow};
 use serde::Serialize;
 use std::fmt::Display;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, RunEvent, State, WebviewWindow, WindowEvent,
 };
@@ -26,6 +30,14 @@ use tauri::{
 const CONFIG_FILE: &str = "config.json";
 /// Remembers which Discord messages the next run has to replace.
 const MESSAGES_FILE: &str = "discord_messages.json";
+const HISTORY_FILE: &str = "history.json";
+/// Where a history that cannot be read goes, so that it is not lost.
+const DAMAGED_HISTORY_FILE: &str = "history_damaged.json";
+/// How often to save the runtime while nothing else happens.
+const SAVE_RUNTIME_EVERY: Duration = Duration::from_secs(60);
+/// How often to look for a new version. Sooner if it did not work.
+const CHECK_FOR_UPDATE_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+const CHECK_FOR_UPDATE_AGAIN: Duration = Duration::from_secs(10 * 60);
 /// How long the overlay still shows that a run ended, and why if there was a problem.
 const OVERLAY_LINGERS: Duration = Duration::from_secs(2);
 const OVERLAY_LINGERS_ON_PROBLEM: Duration = Duration::from_secs(6);
@@ -37,10 +49,58 @@ struct App {
     /// Empty until `config.json` was read successfully, so a damaged file is never overwritten.
     config: Mutex<Option<Config>>,
     run: Mutex<Option<Run>>,
+    /// Empty until `history.json` was read.
+    history: Mutex<Option<History>>,
     /// Whether the overlay is open or opening, and not closing.
     overlay_open: AtomicBool,
     /// `None` until an installation was started.
     language_pack: Mutex<Option<LanguagePack>>,
+    update: Mutex<Update>,
+    /// Where this program is. An update replaces that file.
+    program: PathBuf,
+}
+
+/// The version of the app, and how it stands with a new one.
+#[derive(Clone, Serialize)]
+struct Update {
+    current: Version,
+    /// A newer version, if there is one.
+    release: Option<Release>,
+    /// The latest released version, if this one is newer than that.
+    latest_released: Option<Version>,
+    step: UpdateStep,
+}
+
+#[derive(Clone, PartialEq, Serialize)]
+#[serde(tag = "state", rename_all = "lowercase")]
+enum UpdateStep {
+    Idle,
+    Downloading {
+        percent: u8,
+    },
+    /// Runs from the next start on.
+    Installed,
+    Failed {
+        reason: String,
+    },
+}
+
+impl Default for Update {
+    fn default() -> Self {
+        Self {
+            current: Version::current(),
+            release: None,
+            latest_released: None,
+            step: UpdateStep::Idle,
+        }
+    }
+}
+
+impl UpdateStep {
+    /// From then on, there is no way back to another release.
+    fn is_under_way(&self) -> bool {
+        matches!(self, Self::Downloading { .. } | Self::Installed)
+    }
 }
 
 /// How it stands with the language pack that the macro needs to read the game.
@@ -115,6 +175,26 @@ impl App {
             *config = Some(Config::load(Path::new(CONFIG_FILE)).map_err(readable)?);
         }
         Ok(config.clone().unwrap_or_default())
+    }
+
+    /// Reads the history the first time. An error is only a warning: there is a history
+    /// after that in any case.
+    fn load_history(&self) -> Result<(), String> {
+        let mut history = lock(&self.history);
+        if history.is_some() {
+            return Ok(());
+        }
+        let loaded = History::load(Path::new(HISTORY_FILE));
+        let problem = loaded.as_ref().err().map(readable);
+        *history = Some(loaded.unwrap_or_default());
+        let Some(problem) = problem else {
+            return Ok(());
+        };
+        let _ = std::fs::rename(HISTORY_FILE, DAMAGED_HISTORY_FILE);
+        Err(format!(
+            "The statistics start from zero, because {problem}. The old file is now \
+             {DAMAGED_HISTORY_FILE}"
+        ))
     }
 
     /// Changes the config and saves it. If saving fails, nothing changes.
@@ -196,6 +276,19 @@ fn get_state(app: State<App>) -> Result<Status, String> {
     })
 }
 
+#[derive(Serialize)]
+struct Past {
+    history: History,
+    warning: Option<String>,
+}
+
+#[tauri::command]
+fn get_history(app: State<App>) -> Past {
+    let warning = app.load_history().err();
+    let history = lock(&app.history).clone().unwrap_or_default();
+    Past { history, warning }
+}
+
 #[tauri::command]
 fn save_config(handle: AppHandle, app: State<App>, config: Config) -> Result<(), String> {
     if config.gem_reserve < 0.0 {
@@ -269,6 +362,91 @@ fn follow_language_pack(handle: AppHandle) {
     });
 }
 
+#[tauri::command]
+fn get_update(app: State<App>) -> Update {
+    lock(&app.update).clone()
+}
+
+fn change_update(handle: &AppHandle, change: impl FnOnce(&mut Update)) {
+    let app = handle.state::<App>();
+    let mut update = lock(&app.update);
+    change(&mut update);
+    let _ = handle.emit("update", &*update);
+}
+
+/// Looks for new versions as long as the app is open.
+fn look_for_updates(handle: AppHandle) {
+    thread::spawn(move || {
+        loop {
+            // Being offline is no reason to bother the player.
+            let Ok(news) = update::check() else {
+                thread::sleep(CHECK_FOR_UPDATE_AGAIN);
+                continue;
+            };
+            change_update(&handle, |update| {
+                if update.step.is_under_way() {
+                    return;
+                }
+                (update.release, update.latest_released) = match news {
+                    News::Nothing => (None, None),
+                    News::Newer(release) => (Some(release), None),
+                    News::Unreleased(latest) => (None, Some(latest)),
+                };
+            });
+            thread::sleep(CHECK_FOR_UPDATE_EVERY);
+        }
+    });
+}
+
+/// Installs the new version, and starts it unless the macro is running. Everything after
+/// the call shows up in the events.
+#[tauri::command(async)]
+fn install_update(handle: AppHandle, app: State<App>) {
+    let mut release = None;
+    change_update(&handle, |update| {
+        if !update.step.is_under_way() && update.release.is_some() {
+            release.clone_from(&update.release);
+            update.step = UpdateStep::Downloading { percent: 0 };
+        }
+    });
+    let Some(release) = release else {
+        return;
+    };
+    let set_step = |step| change_update(&handle, |update| update.step = step);
+    let result = if cfg!(debug_assertions) {
+        Err("this copy was made with cargo run, which cannot update itself".to_string())
+    } else {
+        let progress = |percent| set_step(UpdateStep::Downloading { percent });
+        update::install(&release, &app.program, progress).map_err(readable)
+    };
+    if let Err(reason) = result {
+        return set_step(UpdateStep::Failed { reason });
+    }
+    set_step(UpdateStep::Installed);
+    // If it does not start, the window still offers to restart.
+    let _ = restart(handle, app);
+}
+
+/// Closes the app and starts it again. The new one waits until this one is gone.
+#[tauri::command]
+fn restart(handle: AppHandle, app: State<App>) -> Result<(), String> {
+    if lock(&app.run).is_some() {
+        return Err("the macro is still running".into());
+    }
+    Command::new(&app.program).spawn().map_err(readable)?;
+    handle.exit(0);
+    Ok(())
+}
+
+/// Opens the page with all releases in the browser.
+#[tauri::command]
+fn open_releases() -> Result<(), String> {
+    let explorer = Command::new("explorer.exe")
+        .arg(update::RELEASES_PAGE)
+        .spawn();
+    explorer.map(drop).map_err(readable)
+}
+
 /// Sends a test message with the saved settings, whether or not Discord is switched on.
 #[tauri::command(async)]
 fn test_discord(app: State<App>) -> Result<String, String> {
@@ -329,6 +507,59 @@ fn listen_for_hotkeys(handle: AppHandle) {
     });
 }
 
+fn unix_time() -> u64 {
+    let time = SystemTime::now().duration_since(UNIX_EPOCH);
+    time.map_or(0, |time| time.as_secs())
+}
+
+/// Adds what happens during a run to the history.
+struct Recorder<'a> {
+    handle: &'a AppHandle,
+    clock: Clock,
+    saved: Instant,
+    /// The last problem with saving, so that it is reported once.
+    problem: Option<String>,
+}
+
+impl<'a> Recorder<'a> {
+    fn start(handle: &'a AppHandle) -> Self {
+        let app = handle.state::<App>();
+        let _ = app.load_history(); // The window did this before and showed any problem.
+        if let Some(history) = &mut *lock(&app.history) {
+            history.begin(unix_time());
+            let _ = handle.emit("history", &*history);
+        }
+        let now = Instant::now();
+        Self {
+            handle,
+            clock: Clock::start(now),
+            saved: now,
+            problem: None,
+        }
+    }
+
+    /// `None` stands for the end of the run. Returns a new problem with saving.
+    fn record(&mut self, event: Option<&Event>, paused: bool) -> Option<String> {
+        let app = self.handle.state::<App>();
+        let mut history = lock(&app.history);
+        let history = history.as_mut()?;
+        history.set_runtime(self.clock.tick(Instant::now(), paused));
+        let changed = event.is_none_or(|event| history.record(event, unix_time()));
+        if changed {
+            let _ = self.handle.emit("history", &*history);
+        }
+        if !changed && self.saved.elapsed() < SAVE_RUNTIME_EVERY {
+            return None;
+        }
+        self.saved = Instant::now();
+        let error = history.save(Path::new(HISTORY_FILE)).err();
+        let problem = error.map(|e| format!("The statistics could not be saved: {e:#}"));
+        let is_new = problem != self.problem;
+        self.problem = problem.clone();
+        problem.filter(|_| is_new)
+    }
+}
+
 fn run_bot(handle: &AppHandle, config: &Config, stop: Stop) {
     let app = handle.state::<App>();
     let overlay = handle.get_webview_window("overlay");
@@ -346,6 +577,13 @@ fn run_bot(handle: &AppHandle, config: &Config, stop: Stop) {
             warn(format!("Discord is off for this run: {error:#}"));
             None
         });
+    let recorder = Mutex::new(Recorder::start(handle));
+    let record = |event: Option<&Event>| {
+        let problem = lock(&recorder).record(event, stop.is_paused());
+        if let Some(problem) = problem {
+            warn(problem);
+        }
+    };
     let emit = |event: Event| {
         // Every few seconds, because the player may open something else that stays on top.
         if let (Event::Stats(_), Some(hwnd)) = (&event, &overlay) {
@@ -360,6 +598,7 @@ fn run_bot(handle: &AppHandle, config: &Config, stop: Stop) {
             let level = Level::Error;
             let _ = handle.emit("bot", Event::Log { level, text });
         }
+        record(Some(&event));
         if let Some(discord) = &discord {
             discord.event(&event);
         }
@@ -379,6 +618,7 @@ fn run_bot(handle: &AppHandle, config: &Config, stop: Stop) {
         }
     };
     stop.set(); // Also ends the F3 listener.
+    record(None);
     *lock(&app.run) = None;
     let lingers = match error {
         Some(_) => OVERLAY_LINGERS_ON_PROBLEM,
@@ -423,34 +663,42 @@ fn main() {
     window::use_real_pixels();
     // Shared copies keep their files next to the program, wherever they are started from.
     // Under `cargo run` they are in the project folder.
+    let program = std::env::current_exe().unwrap_or_default();
     #[cfg(not(debug_assertions))]
-    if let Some(folder) = std::env::current_exe()
-        .ok()
-        .as_deref()
-        .and_then(Path::parent)
-    {
+    if let Some(folder) = program.parent() {
         let _ = std::env::set_current_dir(folder);
+        update::clean_up(&program);
     }
 
     tauri::Builder::default()
-        .manage(App::default())
+        .manage(App {
+            program,
+            ..App::default()
+        })
         .invoke_handler(tauri::generate_handler![
             get_state,
+            get_history,
             save_config,
             scan_pins,
             test_discord,
             test_screenshot,
             install_language_pack,
+            get_update,
+            install_update,
+            restart,
+            open_releases,
             start,
             pause,
             stop
         ])
         .setup(|app| {
+            pictures::delete_old();
             // Clicks go through the overlay to the game, including those of the macro.
             if let Some(overlay) = app.get_webview_window("overlay") {
                 overlay.set_ignore_cursor_events(true)?;
             }
             listen_for_hotkeys(app.handle().clone());
+            look_for_updates(app.handle().clone());
             // The app may have been closed and opened again during an installation.
             if language_pack::is_installing() {
                 follow_language_pack(app.handle().clone());

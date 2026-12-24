@@ -1,7 +1,8 @@
 // Pretends to be the Rust side, so the page can be opened in a normal browser while working on it:
 //   python -m http.server 8123 --bind 127.0.0.1 --directory app/ui
 //   http://127.0.0.1:8123/?state=running   (or crates, upgrades, idle, empty, error, crash, damaged,
-//   missing, limited: without the language pack, limited is also running)
+//   missing, limited: without the language pack, limited is also running;
+//   update, prerelease: there is a new version, unreleased: this one is not released yet)
 //   http://127.0.0.1:8123/overlay.html?state=running   (or crash, limited)
 // Does nothing inside the real app.
 
@@ -41,16 +42,62 @@ if (location.hostname === "127.0.0.1" && !window.__TAURI__) {
       ping_everyone_from: null,
     },
   };
+  // The last sessions, made up from the time and the number of the session.
+  const now = Math.floor(Date.now() / 1000);
+  const tally = (name, count, last) => ({ name, count, last });
+  const session = (i) => {
+    const started = now - (20 - i) * 40000;
+    const at = (part) => started + Math.floor(part * 30000);
+    return {
+      started,
+      seconds: 1700 + ((i * 7919) % 26000),
+      upgrades: i % 3 ? [] : [tally("Heaven", 1, at(0.4)), tally(`Gem Luck ${"I".repeat(1 + (i % 3))}`, 1, at(0.7))],
+      crates: [tally("Rare Crate", (i * 5) % 14, at(0.9)), tally("Legendary Crate", i % 3, at(0.5))].filter((t) => t.count),
+      biomes: ["Overworld", "Arctic", "Golden", "Glitch", "Heaven", "Hell", "Void"].map((name, n) => tally(name, (i * (n + 3)) % 9, at(1 - n / 10))).filter((t) => t.count),
+      in_shop: [tally("Common Crate", 40 + i, at(1)), tally("Uncommon Crate", 21, at(1)), tally("Rare Crate", 12, at(0.9)), tally("Epic Crate", 5, at(0.8)), tally("Legendary Crate", i % 3, at(0.5)), tally("Mythical Crate", i % 9 ? 0 : 1, at(0.4))].filter((t) => t.count),
+      cutscenes: (i * 3) % 11,
+    };
+  };
+  const blocks = [["Voidrinyx", 6666666], ["Glacier", 1000000], [null, null], ["Helion", 250000], ["Luminescent", 1500000], ["Sporedelic", null], ["Astral", 120000], ["Amorphalus", 100000000], ["Glacier", 1000000], ["Borealis", 85000]];
+  const history = empty
+    ? { sessions: [], cutscenes: [] }
+    : { sessions: Array.from({ length: 19 }, (_, i) => session(i + 1)), cutscenes: blocks.map(([block, rarity], i) => ({ block, rarity, time: now - (10 - i) * 9000 })) };
+  const remember = (change) => {
+    change(history.sessions.at(-1));
+    send("history", structuredClone(history));
+  };
+
   const missing = state === "missing" || state === "limited";
   let languagePack = { state: missing ? "missing" : "installed" };
   let running = false;
   let paused = false;
+  const release = { version: "v1.0.0", name: "v1.0.0 - Public release", notes: "Added statistics\r\nAdded biomes\r\n<b>Fixed</b> the walk to the crate shop", prerelease: state === "prerelease" };
+  const update = {
+    current: "v0.3.0",
+    release: ["update", "prerelease"].includes(state) ? release : null,
+    latest_released: state === "unreleased" ? "v0.2.1" : null,
+    step: { state: "idle" },
+  };
 
   const commands = {
     get_state() {
       if (state === "damaged") throw "config.json is damaged: expected `,` or `}` at line 9 column 5";
       return { config: structuredClone(config), running, paused, route_exists: !empty, robux_crates: ["Exclusive Crate"], language_pack: languagePack };
     },
+    get_update: () => structuredClone(update),
+    // Works at the second try, like the language pack.
+    async install_update() {
+      const tell = (step) => send("update", structuredClone(Object.assign(update, { step })));
+      const first = update.step.state === "idle";
+      for (let percent = 0; percent <= (first ? 40 : 100); percent += 10) {
+        tell({ state: "downloading", percent });
+        await new Promise((done) => setTimeout(done, 100));
+      }
+      tell(first ? { state: "failed", reason: "the download was interrupted" } : { state: "installed" });
+    },
+    restart: () => location.reload(),
+    open_releases: () => window.open("https://github.com/xenok69/Rust-Mayhem/releases"),
+    get_history: () => ({ history: structuredClone(history), warning: null }),
     save_config: ({ config: changed }) => {
       Object.assign(config, structuredClone(changed));
     },
@@ -89,6 +136,8 @@ if (location.hostname === "127.0.0.1" && !window.__TAURI__) {
     start() {
       running = true;
       send("started");
+      history.sessions.push({ started: Math.floor(Date.now() / 1000), seconds: 0, upgrades: [], crates: [], biomes: [], in_shop: [], cutscenes: 0 });
+      remember(() => {});
       send("overlay", true);
       if (state === "crash") return commands.stop("Roblox lost focus, so the macro stopped");
       bot("log", { level: "info", text: "Started" });
@@ -106,6 +155,12 @@ if (location.hostname === "127.0.0.1" && !window.__TAURI__) {
       bot("log", { level: "error", text: "The shop did not open, trying again" });
       bot("log", { level: "success", text: "Bought Uncommon Crate" });
       const [task, activity] = { crates: ["crates", "Checking crates"], upgrades: ["upgrades", "Buying Heaven"] }[state] ?? ["idle", "Waiting for the restock"];
+      const time = Math.floor(Date.now() / 1000);
+      remember((current) => {
+        current.upgrades = [tally("Faster Conveyor", 1, time)];
+        current.crates = [tally("Uncommon Crate", 2, time)];
+        current.biomes = [tally("Overworld", 3, time - 300), tally("Void", 1, time - 900), tally("<b>Glitch</b>", 1, time - 1500)];
+      });
       bot("stats", { task, activity, money: 9.22e6, gems: 152740, crates_bought: 2, upgrades_bought: 1, next_crate_visit: 526 });
     },
     pause() {

@@ -167,6 +167,14 @@ fn all_crates(saved: &[CrateRule]) -> Vec<CrateRule> {
     known.chain(others.cloned()).collect()
 }
 
+/// Writes next to the real file and then swaps it in, so a crash cannot damage it.
+pub(crate) fn write_json(path: &Path, value: &impl Serialize) -> Result<()> {
+    let temporary = path.with_extension("json.tmp");
+    std::fs::write(&temporary, serde_json::to_string_pretty(value)?)?;
+    std::fs::rename(&temporary, path)?;
+    Ok(())
+}
+
 impl Config {
     /// A missing file gives the defaults; a damaged one is an error, not a silent reset.
     pub fn load(path: &Path) -> Result<Self> {
@@ -191,11 +199,7 @@ impl Config {
     }
 
     pub fn save(&self, path: &Path) -> Result<()> {
-        // Written next to the real file and then swapped in, so a crash cannot damage it.
-        let temporary = path.with_extension("json.tmp");
-        std::fs::write(&temporary, serde_json::to_string_pretty(self)?)?;
-        std::fs::rename(&temporary, path)?;
-        Ok(())
+        write_json(path, self)
     }
 
     /// What has to change so that the list matches the pins in the game.

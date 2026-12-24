@@ -45,6 +45,10 @@
     <symbol id="i-link" viewBox="0 0 24 24"><path d="m11 6 1.5-1.5a5 5 0 0 1 8.415 3.51A5 5 0 0 1 19.5 11.5L18 13"/><path d="m13 18-1.5 1.5a5 5 0 0 1-8.415-3.51A5 5 0 0 1 4.5 12.5L6 11"/><path d="m9 15 6-6"/></symbol>
     <symbol id="i-id-card" viewBox="0 0 24 24"><path d="M13 19a4 4 0 0 0-8 0"/><path d="M16 10h2"/><path d="M16 14h2"/><circle cx="9" cy="12" r="3"/><rect x="2" y="5" width="20" height="14" rx="2"/></symbol>
     <symbol id="i-brush-cleaning" viewBox="0 0 24 24"><path d="m16 22-1-4"/><path d="M19 14a1 1 0 0 0 1-1v-1a2 2 0 0 0-2-2h-3a1 1 0 0 1-1-1V4a2 2 0 0 0-4 0v5a1 1 0 0 1-1 1H6a2 2 0 0 0-2 2v1a1 1 0 0 0 1 1"/><path d="M19 14H5l-1.973 6.767A1 1 0 0 0 4 22h16a1 1 0 0 0 .973-1.233z"/><path d="m8 22 1-4"/></symbol>
+    <symbol id="i-house" viewBox="0 0 24 24"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="i-chart-column" viewBox="0 0 24 24"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></symbol>
+    <symbol id="i-map" viewBox="0 0 24 24"><path d="M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z"/><path d="M15 5.764v15"/><path d="M9 3.236v15"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol>
     <symbol id="i-scroll-text" viewBox="0 0 24 24"><path d="M15 12h-5"/><path d="M15 8h-5"/><path d="M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/></symbol>
   </svg>
 
@@ -74,12 +78,44 @@
   <dl class="stats">
     <div class="money"><dt>Money</dt><dd><svg class="icon"><use href="#i-banknote"/></svg><span id="money"></span></dd></div>
     <div class="gems"><dt>Gems</dt><dd><svg class="icon"><use href="#i-gem"/></svg><span id="gems"></span></dd></div>
-    <div><dt>Upgrades bought</dt><dd><svg class="icon"><use href="#i-chevrons-up"/></svg><span id="upgrades-bought"></span></dd></div>
-    <div><dt>Crates bought</dt><dd><svg class="icon"><use href="#i-package"/></svg><span id="crates-bought"></span></dd></div>
+    <div class="opens-list"><dt id="upgrades-bought-label">Upgrades bought</dt><dd><svg class="icon"><use href="#i-chevrons-up"/></svg><button id="upgrades-bought" type="button" aria-labelledby="upgrades-bought-label upgrades-bought" aria-haspopup="dialog" title="See the list"></button></dd></div>
+    <div class="opens-list"><dt id="crates-bought-label">Crates bought</dt><dd><svg class="icon"><use href="#i-package"/></svg><button id="crates-bought" type="button" aria-labelledby="crates-bought-label crates-bought" aria-haspopup="dialog" title="See the list"></button></dd></div>
+    <div class="opens-list"><dt id="biomes-visited-label">Biomes visited</dt><dd><svg class="icon"><use href="#i-map"/></svg><button id="biomes-visited" type="button" aria-labelledby="biomes-visited-label biomes-visited" aria-haspopup="dialog" title="See the list"></button></dd></div>
     <div><dt>Next crate visit</dt><dd><svg class="icon"><use href="#i-package-search"/></svg><span id="next-visit"></span></dd></div>
   </dl>
 
-  <section id="pack" aria-labelledby="pack-title" hidden>
+  <nav>
+    <div role="tablist" aria-label="Pages">
+      <button id="farm-tab" type="button" role="tab" aria-controls="farm" aria-selected="true"><svg class="icon"><use href="#i-house"/></svg>Farm</button>
+      <button id="stats-tab" type="button" role="tab" aria-controls="stats" aria-selected="false" tabindex="-1"><svg class="icon"><use href="#i-chart-column"/></svg>Stats</button>
+      <button id="discord-tab" type="button" role="tab" aria-controls="discord" aria-selected="false" tabindex="-1"><svg class="icon"><use href="#i-bot"/></svg>Discord</button>
+    </div>
+    <p id="saved" role="status"></p>
+    <div id="version">
+      <button type="button" hidden><svg class="icon"><use href="#i-download"/></svg><span></span></button>
+      <p class="unreleased" hidden><svg class="icon"><use href="#i-triangle-alert"/></svg>Not released yet</p>
+      <span id="current-version"></span>
+    </div>
+    <label title="A small window at the top of the screen, while the macro runs">
+      <input type="checkbox" role="switch" id="overlay" disabled>
+      <svg class="icon"><use href="#i-picture-in-picture-2"/></svg>Show on screen
+    </label>
+  </nav>
+
+  <section id="update" class="card" aria-labelledby="update-title" hidden>
+    <svg class="icon"><use href="#i-download"/></svg>
+    <div>
+      <h3 id="update-title"></h3>
+      <p class="text" role="status"></p>
+      <p class="notes" tabindex="0" aria-label="What is new"></p>
+      <div class="progress"><progress max="100" aria-labelledby="update-title"></progress><span></span></div>
+    </div>
+    <button id="update-later" class="quiet" type="button">Later</button>
+    <button id="update-page" class="quiet" type="button">Open GitHub</button>
+    <button id="update-install" type="button"></button>
+  </section>
+
+  <section id="pack" class="card" aria-labelledby="pack-title" hidden>
     <svg class="icon"><use href="#i-languages"/></svg>
     <div>
       <h3 id="pack-title"></h3>
@@ -95,95 +131,141 @@
   </div>
 
   <main id="panels" inert>
-    <section aria-labelledby="upgrades-title">
-      <div class="title">
-        <input type="checkbox" role="switch" id="upgrades-enabled" aria-labelledby="upgrades-title">
-        <h2 id="upgrades-title"><svg class="icon"><use href="#i-chevrons-up"/></svg>Upgrades</h2>
-        <button id="scan" class="small" type="button"><svg class="icon"><use href="#i-scan-text"/></svg><span>Scan pins</span></button>
-        <button id="goal-alerts" class="small square" type="button" title="Discord alerts for upgrades" aria-label="Discord alerts for upgrades"><svg class="icon"><use href="#i-bot"/></svg></button>
-      </div>
-      <ol id="goals"></ol>
-      <div id="no-goals" class="empty" hidden>
-        <span class="hex"></span>
-        <h3>No upgrades yet</h3>
-        <p>Pin upgrades in the game and close its menus. Then press Scan pins or Start, and drag the list into the order you want to buy.</p>
-      </div>
-    </section>
+    <div id="farm" role="tabpanel" aria-labelledby="farm-tab">
+      <section aria-labelledby="upgrades-title">
+        <div class="title">
+          <input type="checkbox" role="switch" id="upgrades-enabled" aria-labelledby="upgrades-title">
+          <h2 id="upgrades-title"><svg class="icon"><use href="#i-chevrons-up"/></svg>Upgrades</h2>
+          <button id="scan" class="small" type="button"><svg class="icon"><use href="#i-scan-text"/></svg><span>Scan pins</span></button>
+          <button id="goal-alerts" class="small square" type="button" title="Discord alerts for upgrades" aria-label="Discord alerts for upgrades"><svg class="icon"><use href="#i-bot"/></svg></button>
+        </div>
+        <ol id="goals"></ol>
+        <div id="no-goals" class="empty" hidden>
+          <span class="hex"></span>
+          <h3>No upgrades yet</h3>
+          <p>Pin upgrades in the game and close its menus. Then press Scan pins or Start, and drag the list into the order you want to buy.</p>
+        </div>
+      </section>
 
-    <section aria-labelledby="crates-title">
-      <div class="title">
-        <input type="checkbox" role="switch" id="crates-enabled" aria-labelledby="crates-title">
-        <h2 id="crates-title"><svg class="icon"><use href="#i-package"/></svg>Crates</h2>
-        <button id="crate-alerts" class="small square" type="button" title="Discord alerts for crates" aria-label="Discord alerts for crates"><svg class="icon"><use href="#i-bot"/></svg></button>
-      </div>
-      <div class="scroll">
-        <div id="no-route" class="help" hidden>
-          <h3>Show the macro the way to the shop</h3>
-          <p>Run this in the project folder. Walk to the crate shop, press E, then press F9.</p>
-          <code></code>
+      <section aria-labelledby="crates-title">
+        <div class="title">
+          <input type="checkbox" role="switch" id="crates-enabled" aria-labelledby="crates-title">
+          <h2 id="crates-title"><svg class="icon"><use href="#i-package"/></svg>Crates</h2>
+          <button id="crate-alerts" class="small square" type="button" title="Discord alerts for crates" aria-label="Discord alerts for crates"><svg class="icon"><use href="#i-bot"/></svg></button>
         </div>
-        <div class="limits">
-          <label><svg class="icon"><use href="#i-piggy-bank"/></svg>Gems to keep <input id="gem-reserve" type="text" autocomplete="off" spellcheck="false" aria-describedby="limits-error"></label>
-          <label><svg class="icon"><use href="#i-shopping-cart"/></svg>Most per visit <input id="max-crates" type="text" inputmode="numeric" autocomplete="off" aria-describedby="limits-error"></label>
-          <p id="limits-error" role="alert"></p>
+        <div class="scroll">
+          <div id="no-route" class="help" hidden>
+            <h3>Show the macro the way to the shop</h3>
+            <p>Run this in the project folder. Walk to the crate shop, press E, then press F9.</p>
+            <code></code>
+          </div>
+          <div class="limits">
+            <label><svg class="icon"><use href="#i-piggy-bank"/></svg>Gems to keep <input id="gem-reserve" type="text" autocomplete="off" spellcheck="false" aria-describedby="limits-error"></label>
+            <label><svg class="icon"><use href="#i-shopping-cart"/></svg>Most per visit <input id="max-crates" type="text" inputmode="numeric" autocomplete="off" aria-describedby="limits-error"></label>
+            <p id="limits-error" role="alert"></p>
+          </div>
+          <ul id="crates"></ul>
         </div>
-        <ul id="crates"></ul>
-      </div>
-    </section>
+      </section>
 
-    <section id="discord" aria-labelledby="discord-title">
-      <div class="title">
-        <input type="checkbox" role="switch" id="discord-enabled" aria-labelledby="discord-title">
-        <h2 id="discord-title"><svg class="icon"><use href="#i-bot"/></svg>Discord</h2>
-      </div>
-      <div class="scroll">
-        <div class="field">
-          <label for="webhook"><svg class="icon"><use href="#i-link"/></svg>Webhook link</label>
-          <input id="webhook" type="password" autocomplete="off" spellcheck="false" placeholder="https://discord.com/api/webhooks/..." aria-describedby="webhook-error webhook-help">
-          <p id="webhook-error" role="alert"></p>
-          <p id="webhook-help">In Discord, open the channel's settings, then Integrations, then Webhooks. Keep the link private: anyone who has it can post in the channel.</p>
+      <section class="activity" aria-labelledby="log-title">
+        <div class="title">
+          <h2 id="log-title"><svg class="icon"><use href="#i-scroll-text"/></svg>Activity</h2>
         </div>
-        <h3>Send a message when</h3>
-        <ul>
-          <li><label><svg class="icon"><use href="#i-power"/></svg><span>The macro starts or stops</span> <input type="checkbox" role="switch" data-discord="starts"></label></li>
-          <li><label><svg class="icon"><use href="#i-triangle-alert"/></svg><span>Something goes wrong</span> <input type="checkbox" role="switch" data-discord="problems"></label></li>
-          <li><label><svg class="icon"><use href="#i-chevrons-up"/></svg><span>An upgrade is bought</span> <input type="checkbox" role="switch" data-discord="upgrades"></label></li>
-          <li><label><svg class="icon"><use href="#i-package"/></svg><span>A crate is bought</span> <input type="checkbox" role="switch" data-discord="crates"></label></li>
-          <li><label><svg class="icon"><use href="#i-package-open"/></svg><span>A crate is opened, with a screenshot</span> <input type="checkbox" role="switch" data-discord="unboxings"></label></li>
-          <li><label><svg class="icon"><use href="#i-clapperboard"/></svg><span>A cutscene plays, with a screenshot</span> <input type="checkbox" role="switch" data-discord="cutscenes"></label></li>
-        </ul>
-        <h3>Ping for rare cutscenes</h3>
-        <div class="pings">
-          <label class="wide"><svg class="icon"><use href="#i-id-card"/></svg>Your Discord user ID <input id="user-id" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678" aria-describedby="pings-error pings-help"></label>
-          <label><svg class="icon"><use href="#i-bell-ring"/></svg>You from 1 in <input id="ping-me" type="text" autocomplete="off" spellcheck="false" placeholder="Never" aria-describedby="pings-error pings-help"></label>
-          <label><svg class="icon"><use href="#i-megaphone"/></svg>@everyone from 1 in <input id="ping-everyone" type="text" autocomplete="off" spellcheck="false" placeholder="Never" aria-describedby="pings-error pings-help"></label>
-          <p id="pings-error" role="alert"></p>
-          <p id="pings-help">At least 1M for yourself and 100M for @everyone. Leave one empty to never ping. For your ID, turn on Developer Mode in Discord's advanced settings, then right-click your name and copy it.</p>
-        </div>
-        <h3>Tidy channel</h3>
-        <ul>
-          <li><label><svg class="icon"><use href="#i-brush-cleaning"/></svg><span>Keep only the latest message each for crates, upgrades and the status</span> <input type="checkbox" role="switch" data-discord="live_status"></label></li>
-        </ul>
-        <div class="test">
-          <button id="discord-test" class="small" type="button"><svg class="icon"><use href="#i-send"/></svg>Test message</button>
-          <button id="screenshot-test" class="small" type="button" title="Sends what is on screen in Roblox right now"><svg class="icon"><use href="#i-camera"/></svg>Test screenshot</button>
-          <p id="discord-result" role="status"></p>
-        </div>
-      </div>
-    </section>
-  </main>
-
-  <section class="activity" aria-labelledby="log-title">
-    <div class="title">
-      <h2 id="log-title"><svg class="icon"><use href="#i-scroll-text"/></svg>Activity</h2>
-      <p id="saved" role="status"></p>
-      <label title="A small window at the top of the screen, while the macro runs">
-        <input type="checkbox" role="switch" id="overlay" disabled>
-        <svg class="icon"><use href="#i-picture-in-picture-2"/></svg>Show on screen
-      </label>
+        <ol id="log" role="log" tabindex="0" aria-labelledby="log-title"></ol>
+      </section>
     </div>
-    <ol id="log" role="log" tabindex="0" aria-labelledby="log-title"></ol>
-  </section>
+
+    <div id="stats" role="tabpanel" aria-labelledby="stats-tab" hidden>
+      <section aria-labelledby="sessions-title">
+        <div class="title">
+          <h2 id="sessions-title"><svg class="icon"><use href="#i-clock"/></svg>Sessions</h2>
+        </div>
+        <div class="scroll">
+          <table id="sessions">
+            <thead>
+              <tr>
+                <th scope="col">Started</th>
+                <th scope="col">Runtime</th>
+                <th scope="col">Upgrades</th>
+                <th scope="col">Crates</th>
+                <th scope="col">Biomes</th>
+                <th scope="col">Cutscenes</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+            <tfoot></tfoot>
+          </table>
+          <div id="no-sessions" class="empty">
+            <span class="hex"></span>
+            <h3>No sessions yet</h3>
+            <p>Press Start. The macro then keeps track of its last 20 sessions here.</p>
+          </div>
+        </div>
+      </section>
+
+      <section aria-labelledby="cutscenes-title">
+        <div class="title">
+          <h2 id="cutscenes-title"><svg class="icon"><use href="#i-clapperboard"/></svg>Last 10 cutscenes</h2>
+        </div>
+        <div class="scroll">
+          <ol id="cutscenes" class="tallies"></ol>
+          <div id="no-cutscenes" class="empty">
+            <span class="hex"></span>
+            <h3>No cutscenes yet</h3>
+            <p>Rare blocks that play a cutscene while the macro runs are listed here.</p>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <div id="discord" role="tabpanel" aria-labelledby="discord-tab" hidden>
+      <section aria-labelledby="discord-title">
+        <div class="title">
+          <input type="checkbox" role="switch" id="discord-enabled" aria-labelledby="discord-title">
+          <h2 id="discord-title"><svg class="icon"><use href="#i-bot"/></svg>Discord</h2>
+        </div>
+        <div class="scroll">
+          <div>
+            <div class="field">
+              <label for="webhook"><svg class="icon"><use href="#i-link"/></svg>Webhook link</label>
+              <input id="webhook" type="password" autocomplete="off" spellcheck="false" placeholder="https://discord.com/api/webhooks/..." aria-describedby="webhook-error webhook-help">
+              <p id="webhook-error" role="alert"></p>
+              <p id="webhook-help">In Discord, open the channel's settings, then Integrations, then Webhooks. Keep the link private: anyone who has it can post in the channel.</p>
+            </div>
+            <h3>Send a message when</h3>
+            <ul>
+              <li><label><svg class="icon"><use href="#i-power"/></svg><span>The macro starts or stops</span> <input type="checkbox" role="switch" data-discord="starts"></label></li>
+              <li><label><svg class="icon"><use href="#i-triangle-alert"/></svg><span>Something goes wrong</span> <input type="checkbox" role="switch" data-discord="problems"></label></li>
+              <li><label><svg class="icon"><use href="#i-chevrons-up"/></svg><span>An upgrade is bought</span> <input type="checkbox" role="switch" data-discord="upgrades"></label></li>
+              <li><label><svg class="icon"><use href="#i-package"/></svg><span>A crate is bought</span> <input type="checkbox" role="switch" data-discord="crates"></label></li>
+              <li><label><svg class="icon"><use href="#i-package-open"/></svg><span>A crate is opened, with a screenshot</span> <input type="checkbox" role="switch" data-discord="unboxings"></label></li>
+              <li><label><svg class="icon"><use href="#i-clapperboard"/></svg><span>A cutscene plays, with a screenshot</span> <input type="checkbox" role="switch" data-discord="cutscenes"></label></li>
+            </ul>
+          </div>
+          <div>
+            <h3>Ping for rare cutscenes</h3>
+            <div class="pings">
+              <label class="wide"><svg class="icon"><use href="#i-id-card"/></svg>Your Discord user ID <input id="user-id" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678" aria-describedby="pings-error pings-help"></label>
+              <label><svg class="icon"><use href="#i-bell-ring"/></svg>You from 1 in <input id="ping-me" type="text" autocomplete="off" spellcheck="false" placeholder="Never" aria-describedby="pings-error pings-help"></label>
+              <label><svg class="icon"><use href="#i-megaphone"/></svg>@everyone from 1 in <input id="ping-everyone" type="text" autocomplete="off" spellcheck="false" placeholder="Never" aria-describedby="pings-error pings-help"></label>
+              <p id="pings-error" role="alert"></p>
+              <p id="pings-help">At least 1M for yourself and 100M for @everyone. Leave one empty to never ping. For your ID, turn on Developer Mode in Discord's advanced settings, then right-click your name and copy it.</p>
+            </div>
+            <h3>Tidy channel</h3>
+            <ul>
+              <li><label><svg class="icon"><use href="#i-brush-cleaning"/></svg><span>Keep only the latest message each for crates, upgrades and the status</span> <input type="checkbox" role="switch" data-discord="live_status"></label></li>
+            </ul>
+            <div class="test">
+              <button id="discord-test" class="small" type="button"><svg class="icon"><use href="#i-send"/></svg>Test message</button>
+              <button id="screenshot-test" class="small" type="button" title="Sends what is on screen in Roblox right now"><svg class="icon"><use href="#i-camera"/></svg>Test screenshot</button>
+              <p id="discord-result" role="status"></p>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
 
   <!-- Filled in by main.js for the crates or the upgrades. -->
   <dialog id="alerts" aria-labelledby="alerts-title">
@@ -197,6 +279,20 @@
       <thead><tr></tr></thead>
       <tbody></tbody>
     </table>
+    <p class="none"></p>
+  </dialog>
+
+  <!-- What was bought or visited, opened from the numbers at the top. Filled in by main.js. -->
+  <dialog id="tallies" aria-labelledby="tallies-title">
+    <div class="title">
+      <h2 id="tallies-title"><svg class="icon"><use/></svg><span></span></h2>
+      <button id="tallies-close" class="small square" type="button" title="Close" aria-label="Close"><svg class="icon"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="choice" role="group" aria-label="Which sessions">
+      <button type="button" data-scope="session">This session</button>
+      <button type="button" data-scope="all"></button>
+    </div>
+    <ol class="tallies" tabindex="0" aria-labelledby="tallies-title"></ol>
     <p class="none"></p>
   </dialog>
 

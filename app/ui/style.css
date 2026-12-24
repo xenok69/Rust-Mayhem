@@ -130,8 +130,8 @@ kbd { padding: 1px 6px 2px; border-radius: 5px; background: var(--raised); box-s
   position: relative;
   flex: none;
   display: grid;
-  grid-template-columns: 1.3fr 1.3fr 1fr 1fr 1fr;
-  gap: 12px;
+  grid-template-columns: 1.15fr 1.15fr 1fr 1fr 1fr 1.05fr;
+  gap: 21px;
   padding: 9px 20px 10px;
   background: var(--raised);
   box-shadow: 0 5px 0 var(--slab-side);
@@ -146,24 +146,68 @@ kbd { padding: 1px 6px 2px; border-radius: 5px; background: var(--raised); box-s
 .gems dd > .icon { color: var(--gem); }
 .stats .unknown { color: #b4bbec; font-size: 18px; font-weight: 600; }
 
-/* The missing language pack. It stays there until the pack is installed. */
-#pack {
+/* Numbers that open a list are blocks standing on the slab. They rise when pointed at. */
+.opens-list {
+  position: relative;
+  margin: -3px 0 -2px -12px;
+  padding: 3px 12px 2px;
+  border-radius: 9px;
+  background: #4a54a8;
+  box-shadow: 0 3px 0 #2b3278;
+  transition: transform .14s ease-out, box-shadow .14s ease-out, background .14s;
+}
+.opens-list > dd > .icon { transition: transform .14s ease-out, color .14s; }
+.opens-list button { background: none; box-shadow: none; font: inherit; }
+.opens-list button::after { content: ""; position: absolute; inset: 0 0 -4px; border-radius: 9px; }
+.opens-list button:is(:hover, :active) { filter: none; transform: none; box-shadow: none; }
+.opens-list button:focus-visible { outline: none; }
+.opens-list button:focus-visible::after { outline: 3px solid var(--gem); outline-offset: 2px; }
+.opens-list:hover { transform: translateY(-4px); background: #5964c2; box-shadow: 0 7px 0 #2b3278; }
+.opens-list:hover > dd > .icon { transform: scale(1.18) rotate(-6deg); color: var(--lime); }
+.opens-list:active { transform: translateY(2px); box-shadow: 0 1px 0 #2b3278; }
+
+/* Tabs, and what counts for all of them. */
+nav { flex: none; display: flex; align-items: center; gap: 16px; margin-top: 5px; padding: 12px 20px 0 16px; }
+[role="tablist"] { display: flex; gap: 8px; }
+[role="tab"] { padding: 9px 16px 10px; background: none; box-shadow: none; color: var(--soft); font-size: 16px; }
+[role="tab"]:hover { background: var(--slab); color: var(--ink); }
+[role="tab"]:active:enabled { box-shadow: none; }
+[role="tab"][aria-selected="true"] { background: var(--raised); box-shadow: 0 3px 0 var(--slab-side); color: var(--ink); }
+[role="tab"][aria-selected="true"] .icon { color: var(--lime); }
+nav label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+nav label .icon { color: var(--soft); }
+#saved { margin-left: auto; color: var(--soft); font-size: 13px; }
+
+/* A missing language pack, or a new version. */
+.card {
   flex: none;
   display: flex;
   align-items: center;
   gap: 14px;
-  margin: 17px 16px -3px;
+  margin: 14px 16px 0;
   padding: 11px 14px 12px;
   border-radius: 12px;
-  background: #5a3a3f;
+  background: var(--slab);
   box-shadow: 0 4px 0 var(--slab-side);
 }
-#pack > .icon { font-size: 25px; color: var(--lantern); }
-#pack > div { flex: 1; min-width: 0; }
-#pack p { color: #f0d5cd; font-size: 13px; overflow-wrap: anywhere; user-select: text; }
-#pack > button { --face: var(--lantern); --side: var(--lantern-side); flex: none; padding: 10px 14px; color: #331500; }
-#pack[data-state="asking"], #pack[data-state="installing"] { background: var(--slab); }
-#pack[data-state="asking"] p, #pack[data-state="installing"] p { color: var(--soft); }
+.card > .icon { font-size: 25px; color: var(--lantern); }
+.card > div { flex: 1; min-width: 0; }
+.card p { color: var(--soft); font-size: 13px; overflow-wrap: anywhere; user-select: text; }
+.card > button { --face: var(--lantern); --side: var(--lantern-side); flex: none; padding: 10px 14px; color: #331500; }
+.card > .quiet { --face: var(--raised); --side: var(--raised-side); color: var(--ink); }
+#pack:is([data-state="missing"], [data-state="failed"], [data-state="restart"]) { background: #5a3a3f; }
+#pack:is([data-state="missing"], [data-state="failed"], [data-state="restart"]) p { color: #f0d5cd; }
+#update > .icon { color: var(--lime); }
+#update-install { --face: var(--lime); --side: var(--lime-side); color: #182800; }
+/* Written by hand on GitHub, so it can have any length. */
+#update .notes { max-height: 76px; margin-top: 6px; padding: 5px 10px; overflow-y: auto; border-radius: 7px; background: var(--slab-side); color: var(--ink); white-space: pre-line; }
+
+/* The version, with a note if there is another one. */
+#version { display: flex; align-items: center; gap: 12px; color: var(--soft); font: 600 14px/1 var(--blocky); }
+#version button { padding: 7px 10px; font-size: 14px; }
+#version button .icon { color: var(--lime); }
+.unreleased { display: flex; align-items: center; gap: 6px; color: #ffc98a; }
+
 .progress { display: flex; align-items: center; gap: 12px; margin-top: 8px; font: 600 15px/1 var(--blocky); font-variant-numeric: tabular-nums; }
 .progress span { min-width: 40px; text-align: right; }
 progress { appearance: none; flex: 1; height: 14px; border: 0; }
@@ -183,15 +227,11 @@ progress::-webkit-progress-value { border-radius: 5px; background: var(--lime); 
 #notice p { user-select: text; overflow-wrap: anywhere; }
 #notice button { --face: #97395a; --side: #451229; flex: none; padding: 7px 12px; }
 
-main {
-  flex: 1;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: 1.3fr 1fr 1fr;
-  gap: 14px;
-  padding: 17px 16px 12px;
-}
-main > section {
+main { flex: 1; min-height: 0; padding: 14px 16px 17px; }
+main > div { height: 100%; display: grid; grid-template-rows: minmax(0, 1fr); gap: 14px; }
+#farm { grid-template-columns: 1.25fr 1fr 1fr; }
+#stats { grid-template-columns: 1.9fr 1fr; }
+main section {
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -303,10 +343,18 @@ section.off > :not(.title, .help) { opacity: .5; }
 [data-crate="Mythical Crate"] { --crate: #ff6f6f; }
 [data-crate="Pandora's Crate"] { --crate: #3fdc9a; }
 [data-crate="Exclusive Crate"] { --crate: #f79bff; }
-#crates label > .icon, tr[data-crate] .icon { color: var(--crate); }
-#crates .facts { display: flex; align-items: center; gap: 5px; color: var(--soft); font-size: 13px; font-variant-numeric: tabular-nums; }
+#crates label > .icon, tr[data-crate] .icon, li[data-crate] > .icon { color: var(--crate); }
+[data-biome="Overworld"] { --biome: #b6e65a; }
+[data-biome="Arctic"] { --biome: #9fe4ff; }
+[data-biome="Golden"] { --biome: #ffd24a; }
+[data-biome="Glitch"] { --biome: #ff7be5; }
+[data-biome="Heaven"] { --biome: #fff6d6; }
+[data-biome="Hell"] { --biome: #ff6f5c; }
+[data-biome="Void"] { --biome: #a98bff; }
+#crates .facts { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; color: var(--soft); font-size: 13px; font-variant-numeric: tabular-nums; }
+#crates .facts span { display: flex; align-items: center; gap: 5px; }
 #crates .facts .icon { font-size: 12px; color: var(--gem); }
-#crates .facts .opens { margin-left: 7px; }
+#crates .facts .in-shop .icon { color: var(--lantern); }
 #crates .goal { flex: 1; }
 #crates .locked label, #crates .locked input { cursor: not-allowed; }
 #crates .locked .name, #crates .locked > label > .icon { opacity: .6; }
@@ -320,16 +368,8 @@ section.off > :not(.title, .help) { opacity: .5; }
 .empty > .icon { width: 40px; height: 40px; }
 
 /* The log is sunk into the ground, unlike the raised panels. */
-.activity { flex: none; height: 158px; display: flex; flex-direction: column; margin-top: 5px; padding: 11px 6px 6px 20px; background: var(--slab-side); }
-.activity .title { gap: 16px; padding: 0 14px 8px 0; }
-.activity .title label .icon { color: var(--soft); }
-.activity .title label { display: flex; align-items: center; gap: 8px; margin-left: auto; cursor: pointer; }
-.activity .title button { margin-left: 0; }
-.activity input[role="switch"] { background: var(--raised-side); }
-.activity input[role="switch"]:checked { background: #4c7c08; }
-.activity h2 { font-size: 16px; }
-#saved { color: var(--soft); font-size: 13px; }
-#log { flex: 1; min-height: 0; overflow-y: auto; user-select: text; cursor: text; font-size: 13px; }
+main .activity { background: var(--slab-side); box-shadow: none; }
+#log { flex: 1; min-height: 0; padding: 0 6px 10px 14px; overflow-y: auto; user-select: text; cursor: text; font-size: 13px; }
 #log:empty::before { content: "What the macro does is listed here."; color: var(--soft); }
 #log li { display: grid; grid-template-columns: 58px 9px 1fr; gap: 9px; align-items: baseline; padding: 1px 0; }
 #log time { color: #969dd3; font-variant-numeric: tabular-nums; }
@@ -341,9 +381,31 @@ section.off > :not(.title, .help) { opacity: .5; }
 #log .error p { color: #ffaca2; }
 #log p { overflow-wrap: anywhere; }
 
+/* Lists of what happened, with how often and when */
+.tallies > li { display: flex; align-items: center; gap: 11px; min-height: 48px; padding: 5px 0; }
+.tallies > li + li { border-top: 2px solid var(--slab-side); }
+.tallies > li > .icon { font-size: 21px; color: var(--biome, var(--soft)); }
+.tallies :is(time, .about) { color: var(--soft); font-size: 13px; }
+.tallies time { flex: none; font-variant-numeric: tabular-nums; }
+.tallies .count { flex: none; min-width: 44px; font: 700 17px/1 var(--blocky); font-variant-numeric: tabular-nums; text-align: right; }
+#cutscenes { padding: 0 14px 10px; }
+#cutscenes:empty { display: none; }
+
+#sessions { width: 100%; border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums; }
+#sessions :is(th, td) { height: 40px; padding: 0 14px; text-align: right; }
+#sessions th:first-child { padding-left: 16px; text-align: left; font-weight: 600; white-space: nowrap; }
+#sessions th > span { display: flex; align-items: center; gap: 9px; }
+#sessions thead th { position: sticky; top: 0; height: 30px; background: var(--slab); color: var(--soft); font-size: 13px; font-weight: 600; }
+#sessions tbody :is(th, td) { border-top: 2px solid var(--slab-side); }
+#sessions td { font: 600 16px/1 var(--blocky); }
+#sessions .runtime { white-space: nowrap; }
+#sessions .zero { color: #8d95d2; }
+#sessions tfoot :is(th, td) { position: sticky; bottom: 0; background: var(--raised); }
+
 /* Discord */
-#discord .scroll { padding: 0 14px 14px; }
-#discord h3 { margin-top: 14px; }
+#discord .scroll { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 0 36px; align-content: start; padding: 0 16px 14px; }
+#discord .scroll h3 { margin-top: 14px; }
+#discord .scroll > :last-child > h3:first-child { margin-top: 0; }
 #discord li label { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 38px; cursor: pointer; }
 #discord li label span { flex: 1; }
 #discord li label .icon { color: var(--soft); font-size: 15px; }
@@ -389,6 +451,14 @@ dialog tbody th { font-size: 15px; }
 dialog tbody th .icon { font-size: 19px; color: var(--soft); }
 dialog :is(td, thead th:not(:first-child)) { flex: none; width: 156px; }
 dialog .none { padding: 14px 16px 26px; color: var(--soft); text-align: center; }
+/* What was bought or visited */
+#tallies { width: min(460px, calc(100vw - 48px)); }
+.choice { flex: none; display: flex; gap: 4px; margin: 0 16px 8px; padding: 4px; border-radius: 9px; background: var(--slab-side); }
+.choice button { flex: 1; padding: 8px 10px; background: none; box-shadow: none; color: var(--soft); font-size: 14px; }
+.choice button:active:enabled { box-shadow: none; transform: none; }
+.choice button[aria-pressed="true"] { background: var(--raised); color: var(--ink); }
+#tallies ol { min-height: 0; overflow-y: auto; margin-bottom: 12px; padding: 0 16px; }
+#tallies ol:focus-visible { outline-offset: -3px; }
 select {
   width: 100%;
   padding: 6px 8px;
@@ -408,9 +478,9 @@ option { color: var(--ink); }
 
 @media (max-height: 640px) {
   header { height: 92px; }
-  .activity { height: 118px; }
   .stats { padding-block: 6px 7px; }
-  main { padding-block: 15px 9px; }
+  nav { padding-top: 9px; }
+  main { padding-block: 11px 13px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

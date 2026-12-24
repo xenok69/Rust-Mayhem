@@ -267,7 +267,8 @@ fn read_pins(ocr: &Ocr, frame: &Frame, arrow: Point, scale: f32) -> Result<Vec<(
     let bottom = (2.0 * to_middle + 12.0).max(48.0);
     let area = arrow.area(30.0, -12.0, 262.0, bottom);
     let mut pins: Vec<(Pin, Point)> = Vec::new();
-    let mut expect_title = false;
+    // Where the title of the last header starts. It is the next row that has one.
+    let mut expect_title = None;
     // Quests, milestones and other things can be pinned too. Their rows must not be
     // added to the upgrade above them.
     let mut in_upgrade = false;
@@ -276,13 +277,14 @@ fn read_pins(ocr: &Ocr, frame: &Frame, arrow: Point, scale: f32) -> Result<Vec<(
         let text = join(&row);
         // How far the row is below the arrow.
         let y = row[0].y + row[0].h / 2.0 - 12.0;
-        if expect_title {
-            if let Some((pin, point)) = pins.last_mut() {
-                pin.name = text;
+        if let Some(left) = expect_title {
+            let title = without_icon(&row, left);
+            if let (Some((pin, point)), false) = (pins.last_mut(), title.is_empty()) {
+                pin.name = join(title);
                 *point = arrow.offset(92.0, y);
+                expect_title = None;
             }
-            expect_title = false;
-        } else if is_indented(&row) {
+        } else if let Some(left) = indented(&row) {
             all_ready = is_ready_header(&text);
             in_upgrade = all_ready || is_upgrade_header(&text);
             if in_upgrade {
@@ -292,7 +294,7 @@ fn read_pins(ocr: &Ocr, frame: &Frame, arrow: Point, scale: f32) -> Result<Vec<(
                     requirements: Vec::new(),
                 };
                 pins.push((pin, pt(0.0, 0.0)));
-                expect_title = true;
+                expect_title = Some(left);
             }
         } else if in_upgrade
             && let Some((pin, _)) = pins.last_mut()
@@ -310,12 +312,18 @@ fn read_pins(ocr: &Ocr, frame: &Frame, arrow: Point, scale: f32) -> Result<Vec<(
     Ok(pins)
 }
 
-/// Headers and titles start next to the pin's icon, further right than requirements.
-fn is_indented(row: &[Word]) -> bool {
+/// Where a header starts: next to the pin's icon, further right than requirements.
+fn indented(row: &[Word]) -> Option<f32> {
     let is_word = |w: &&Word| w.text.chars().filter(|c| c.is_alphabetic()).count() > 1;
-    row.iter()
-        .find(is_word)
-        .is_some_and(|w| w.x > 40.0 && w.x < 80.0)
+    let left = row.iter().find(is_word)?.x;
+    (left > 40.0 && left < 80.0).then_some(left)
+}
+
+/// The part of a row that starts at `left`. OCR can take the pin's icon for a character, such
+/// as the drop of Time Bleed for a "4".
+fn without_icon(row: &[Word], left: f32) -> &[Word] {
+    let icon = row.iter().take_while(|w| w.x + w.w / 2.0 < left).count();
+    &row[icon..]
 }
 
 /// "Ready to buy!", which replaces the other line once everything is there.
@@ -592,4 +600,39 @@ pub fn crate_offer(ocr: &Ocr, frame: &Frame) -> Result<CrateOffer> {
         restock_seconds: restock_seconds(ocr, frame)?,
         gems: shop_gems(ocr, frame)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(words: &[(&str, f32, f32)]) -> Vec<Word> {
+        let word = |&(text, x, w): &(&str, f32, f32)| Word {
+            text: text.into(),
+            x,
+            y: 0.0,
+            w,
+            h: 10.0,
+        };
+        words.iter().map(word).collect()
+    }
+
+    #[test]
+    fn the_icon_is_not_part_of_the_title() {
+        let header = row(&[("Upgrade", 53.0, 52.0), ("4", 110.0, 8.0)]);
+        let left = indented(&header).unwrap();
+        let title = |words: &[(&str, f32, f32)]| join(without_icon(&row(words), left));
+        // What OCR read in a real screenshot. The "4" is the icon.
+        let icon = ("4", 9.0, 30.0);
+        assert_eq!(
+            title(&[icon, ("Time", 53.0, 47.0), ("Bleed", 106.0, 54.0)]),
+            "Time Bleed"
+        );
+        assert_eq!(title(&[icon]), "");
+        // A number that belongs to the name stays.
+        assert_eq!(
+            title(&[("4", 52.5, 8.0), ("Leaves", 64.0, 50.0)]),
+            "4 Leaves"
+        );
+    }
 }

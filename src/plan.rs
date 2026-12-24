@@ -90,7 +90,10 @@ pub fn should_buy_crate(config: &Config, offer: &CrateOffer, bought_this_visit: 
     wanted && offer.buyable && affordable && bought_this_visit < config.max_crates_per_visit
 }
 
-/// Seconds until the next trip to the crate shop.
+/// The crate shop restocks every 10 minutes.
+pub const RESTOCK: u32 = 600;
+
+/// Seconds until the next trip to the crate shop, never more than a full restock.
 ///
 /// Normally just after the restock. If crates finish well before that, one extra trip
 /// claims them first, which frees their slots in time.
@@ -102,7 +105,8 @@ pub fn next_visit(restock: u32, opening: &[u32]) -> u32 {
         .filter(|&&left| left + TRIP <= restock)
         .max()
         .unwrap_or(&restock)
-        + MARGIN
+        .saturating_add(MARGIN)
+        .min(RESTOCK)
 }
 
 /// The pages of the crate shop during one visit. The shop skips empty slots, so there can be
@@ -264,6 +268,13 @@ mod tests {
         assert_eq!(next_visit(500, &[450]), 505);
         assert_eq!(next_visit(500, &[3600]), 505);
         assert_eq!(next_visit(500, &[30, 3600]), 35);
+    }
+
+    #[test]
+    fn never_waits_longer_than_a_restock() {
+        assert_eq!(next_visit(RESTOCK, &[]), 600);
+        assert_eq!(next_visit(1500, &[]), 600);
+        assert_eq!(next_visit(1500, &[1200]), 600);
     }
 
     #[test]

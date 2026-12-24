@@ -3,6 +3,7 @@
 
 use crate::bot::Event;
 use crate::config::write_json;
+use crate::plan::RESTOCK;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -12,7 +13,6 @@ const SESSIONS: usize = 20;
 const CUTSCENES: usize = 10;
 /// A session that ends sooner and did nothing is forgotten when the next one starts.
 const SHORTEST: u64 = 60;
-const DEFAULT_RESTOCK: u32 = 600;
 
 /// All times are in Unix time.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -140,7 +140,7 @@ impl History {
                 if slots.any(|slot| slot.number == number && slot.name == offer.name) {
                     return false;
                 }
-                let restock = offer.restock_seconds.unwrap_or(DEFAULT_RESTOCK);
+                let restock = offer.restock_seconds.unwrap_or(RESTOCK);
                 self.shop_slots.push(ShopSlot {
                     number,
                     name: offer.name.clone(),

@@ -397,7 +397,6 @@ const FAILURE_WINDOW: Duration = Duration::from_secs(600);
 const CLAIM_STEP_MS: u64 = 300;
 /// The same for each try after the walk to the shop missed the prompt.
 const MISS_STEP_MS: u64 = 500;
-const DEFAULT_RESTOCK: u32 = 600;
 /// Walks to the crate shop before giving the other tasks a turn again.
 const WALK_TRIES: u32 = 3;
 /// Loops in a row that may miss the shop before crates are turned off for the run.
@@ -1023,13 +1022,19 @@ impl Bot<'_> {
                 None => break,
             }
         }
-        if restock.is_none() {
+        for _ in 0..4 {
+            if restock.is_some() {
+                break;
+            }
             restock = hud::restock_seconds(&self.ocr()?, &self.look_at_shop()?)?;
+            if restock.is_none() {
+                self.input.wait(700)?; // The next second may be easier to read.
+            }
         }
         self.click_until(Button::CrateClose, Screen::World)?;
 
         let bought = std::mem::take(&mut self.visit_bought);
-        let wait = plan::next_visit(restock.unwrap_or(DEFAULT_RESTOCK), &opening) as u64;
+        let wait = plan::next_visit(restock.unwrap_or(plan::RESTOCK), &opening) as u64;
         self.next_crates = Some(Instant::now() + Duration::from_secs(wait));
         let now = SystemTime::now().duration_since(UNIX_EPOCH);
         self.kept.stats.stock = Some(Stock {
@@ -1218,7 +1223,7 @@ impl Bot<'_> {
         if told.is_some_and(|until| now < *until) {
             return;
         }
-        let restock = offer.restock_seconds.unwrap_or(DEFAULT_RESTOCK);
+        let restock = offer.restock_seconds.unwrap_or(plan::RESTOCK);
         let until = now + Duration::from_secs(restock.into());
         self.kept.in_stock_until.insert(offer.name.clone(), until);
         self.log(Level::Info, format!("{} is in stock", offer.name));

@@ -4,6 +4,7 @@ use crate::config::CRATES;
 use crate::frame::{Frame, Point, REF_H, Region, Rgb, pt, region, shop_pt, shop_region};
 use crate::ocr::{Ink, Ocr, Word, join, rows};
 use crate::parse;
+use crate::plan::RESTOCK;
 use crate::screen::{Screen, crate_panels_ready, detect, is_claim_button, is_green_button};
 use anyhow::Result;
 use serde::Serialize;
@@ -511,9 +512,10 @@ fn open_seconds(ocr: &Ocr, frame: &Frame) -> Result<Option<u32>> {
     Ok(None)
 }
 
+/// `None` also for a misread time, which is one that the shop cannot show.
 pub fn restock_seconds(ocr: &Ocr, frame: &Frame) -> Result<Option<u32>> {
     let text = ocr.text(frame, shop_region(260.0, 185.0, 380.0, 242.0), Ink::White)?;
-    Ok(parse::clock(&text))
+    Ok(parse::clock(&text).filter(|&seconds| seconds <= RESTOCK))
 }
 
 /// The name of the crate, and how far down it is. OCR misses the first word at some sizes,

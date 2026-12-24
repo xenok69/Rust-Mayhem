@@ -8,7 +8,7 @@ A Windows macro for the Roblox game Block Mayhem. It buys your pinned upgrades, 
 > - **Interface:** set **HUD Scale** to **75%**. The macro needs this to find the buttons.
 > - **World:** turning off other players is recommended.
 >
-> The macro has only been tested on a 2K screen (2560 × 1440) with 75% HUD Scale.
+> The macro adapts to the size of the Roblox window, with or without the taskbar. It has been used most on a 2K screen (2560 × 1440) with 75% HUD Scale.
 
 ![The control panel](docs/panel.png)
 
@@ -17,11 +17,12 @@ It only looks at the Roblox window and uses the mouse and keyboard, like a playe
 ## What it does
 
 - **Upgrades:** buys the upgrades you pinned in the game, in the order you choose.
-- **Crates:** walks to the shop, buys the crates you picked, opens them and claims the workers. You decide how many gems to keep.
+- **Crates:** walks to the shop, buys the crates you picked, opens them and claims the workers. You decide how many gems to keep. The list shows how many of each the shop had at the last visit.
 - **In between:** holds the space bar while there is nothing to do, and leaves you alone for 15 seconds after you click or scroll.
 - **Never spends Robux:** crates that cost Robux are locked in the list, and it checks for Robux buttons before it clicks to buy.
-- **Stats:** remembers the last 20 sessions: runtime, purchases, biomes, the last 10 cutscenes, and how many of each crate the shop had. Click a number at the top of the app to see what is behind it.
+- **Stats:** remembers the last 20 sessions: runtime, purchases, biomes, and the last 10 cutscenes. Click a number on the left of the app to see what is behind it.
 - **Discord:** sends purchases, the crates in stock, problems, and screenshots of unboxings and cutscenes. It can ping you for rare blocks.
+- **Private server:** opens Roblox in your private server if it is not open, or if it closes while the macro runs. Only if you add a link.
 
 ## Install
 
@@ -56,11 +57,21 @@ Keep Roblox in front while it runs. The macro stops if you switch to another win
 2. Paste its link into the **Discord** tab of the app and switch Discord on.
 3. Press **Test message** to see if it works.
 
-For a single crate or upgrade, press the robot button at the top right of **Crates** or **Upgrades** in the **Farm** tab. For each crate you can choose what happens when the shop sells it and when the macro buys it, and for each upgrade what happens when the macro buys it: nothing, a message or a ping for you. Only Pandora's Crate can also ping @everyone. Each of these messages has a screenshot, and a crate in stock is only reported once per restock.
+For a single crate or upgrade, press **Alerts** next to **Crates** or **Upgrades** in the **Setup** tab. For each crate you can choose what happens when the shop sells it and when the macro buys it, and for each upgrade what happens when the macro buys it: nothing, a message or a ping for you. Only Pandora's Crate can also ping @everyone. Each of these messages has a screenshot, and a crate in stock is only reported once per restock.
 
 To get pinged for rare blocks, add your Discord user ID and a rarity: at least 1 in 1M for yourself and 1 in 100M for @everyone. For your ID, turn on Developer Mode in Discord's advanced settings, then right-click your name and copy it.
 
-**Never share `config.json`.** It contains your webhook link, and anyone who has that can post in your channel. To give the macro to a friend, send only the `.exe`.
+**Never share `config.json`.** It contains your webhook link, and anyone who has that can post in your channel. It also contains the link to your private server, if you added one. To give the macro to a friend, send only the `.exe`.
+
+## Private server
+
+1. On the page of Block Mayhem on roblox.com, go to **Servers**, open the menu of your private server and choose **Configure**. Copy its link.
+2. Paste it into the **Private server** tab of the app.
+3. Press **Open it now** to see if it works.
+
+If Roblox is not open when you press **Start**, or closes while the macro runs, the macro opens it in that server and goes on once the game has loaded. It does this up to five times an hour. To close Roblox yourself, stop the macro first.
+
+The macro does not rejoin if you were disconnected but Roblox is still open. Without a link, it never opens Roblox.
 
 ## If something does not work
 
@@ -72,7 +83,7 @@ To get pinged for rare blocks, add your Discord user ID and a rarity: at least 1
 
 - **Something went wrong:** the macro saves a picture of the game in the `debug` folder next to it. It keeps the latest 10 and deletes older ones.
 - **It misses the crate shop:** record your own walk. You need the source code for that, see below.
-- **It clicks in the wrong places:** check that HUD Scale is at 75%. Other screen sizes than 2K are untested and may not work.
+- **It clicks in the wrong places:** check that HUD Scale is at 75%. If it is, the crate shop may not fit your window size: try a maximized window with the taskbar showing.
 
 ## Build it yourself
 

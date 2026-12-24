@@ -7,6 +7,11 @@
 //! top bar instead, which has the same height in pixels in every window. So the smaller the
 //! window, the further down the shop begins. Its positions are made with `shop_pt` and
 //! `shop_region`, which take care of that.
+//!
+//! Neither is enough inside a panel. The game never stretches those, while the shape of the
+//! window changes with the taskbar and in fullscreen. `Point::in_panel` makes a point whose
+//! `offset` and `area` are scaled evenly. The menu on the left is a panel, and so are the
+//! pins on the right, but the two do not have the same size in every window.
 
 use anyhow::{Context, Result};
 use image::RgbImage;
@@ -27,6 +32,12 @@ const REF_TOP_BAR: f32 = TOP_BAR * REF_W / ORIGINAL_W;
 enum Layout {
     Window,
     BelowTopBar,
+    /// Measured from this point of the window, with this many pixels per unit.
+    Panel {
+        x: f32,
+        y: f32,
+        scale: f32,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -45,6 +56,43 @@ pub const fn pt(x: f32, y: f32) -> Point {
 pub const fn shop_pt(x: f32, y: f32) -> Point {
     let layout = Layout::BelowTopBar;
     Point { x, y, layout }
+}
+
+impl Point {
+    /// The same point of the window, but what is around it has this many pixels per unit.
+    pub fn in_panel(self, scale: f32) -> Self {
+        let (x, y) = (self.x, self.y);
+        let layout = Layout::Panel { x, y, scale };
+        Self { x, y, layout }
+    }
+
+    /// Pixels per unit from here to the side, which is also the way down in a panel.
+    pub fn scale(&self, frame: &Frame) -> f32 {
+        match self.layout {
+            Layout::Panel { scale, .. } => scale,
+            _ => frame.scale_x(),
+        }
+    }
+
+    /// The point this far away.
+    pub fn offset(self, x: f32, y: f32) -> Self {
+        Self {
+            x: self.x + x,
+            y: self.y + y,
+            layout: self.layout,
+        }
+    }
+
+    /// The area whose sides are this far away.
+    pub fn area(self, l: f32, t: f32, r: f32, b: f32) -> Region {
+        Region {
+            l: self.x + l,
+            t: self.y + t,
+            r: self.x + r,
+            b: self.y + b,
+            layout: self.layout,
+        }
+    }
 }
 
 /// Left, top, right, bottom in reference coordinates.
@@ -71,13 +119,7 @@ pub const fn shop_region(l: f32, t: f32, r: f32, b: f32) -> Region {
 impl Region {
     /// The area that reaches this far to each side of a point.
     pub fn around(p: Point, x: f32, y: f32) -> Self {
-        Self {
-            l: p.x - x,
-            t: p.y - y,
-            r: p.x + x,
-            b: p.y + y,
-            layout: p.layout,
-        }
+        p.area(-x, -y, x, y)
     }
 
     pub fn contains(&self, p: Point) -> bool {
@@ -120,31 +162,61 @@ impl Frame {
         self.image.width() as f32 / REF_W
     }
 
-    fn pixel_y(&self, y: f32, layout: Layout) -> f32 {
-        let height = self.image.height() as f32;
+    pub fn scale_y(&self) -> f32 {
+        self.image.height() as f32 / REF_H
+    }
+
+    /// An area of the menu on the left, with the icons, the money and the gems. It is in the
+    /// middle of the left side, and grows less than the window if that is wider than 16:9.
+    pub fn menu(&self, l: f32, t: f32, r: f32, b: f32) -> Region {
+        const MIDDLE: f32 = REF_H / 2.0;
+        const WIDE: f32 = 16.0 / 9.0;
+        let (w, h) = self.image.dimensions();
+        let shape = (w as f32 / h as f32).max(WIDE);
+        let scale = self.scale_x() * (REF_W / REF_H / shape).sqrt();
+        let middle = pt(0.0, MIDDLE).in_panel(scale);
+        middle.area(l, t - MIDDLE, r, b - MIDDLE)
+    }
+
+    /// The point of the window at this pixel.
+    pub fn point_at(&self, x: f32, y: f32) -> Point {
+        pt(x / self.scale_x(), y / self.scale_y())
+    }
+
+    fn pixel(&self, x: f32, y: f32, layout: Layout) -> (f32, f32) {
+        let (scale_x, scale_y) = (self.scale_x(), self.scale_y());
         match layout {
-            Layout::Window => y * height / REF_H,
+            Layout::Window => (x * scale_x, y * scale_y),
             Layout::BelowTopBar => {
+                let height = self.image.height() as f32;
                 let scale = (height - self.top_bar) / (REF_H - REF_TOP_BAR);
-                self.top_bar + (y - REF_TOP_BAR) * scale
+                (x * scale_x, self.top_bar + (y - REF_TOP_BAR) * scale)
             }
+            Layout::Panel {
+                x: from_x,
+                y: from_y,
+                scale,
+            } => (
+                from_x * scale_x + (x - from_x) * scale,
+                from_y * scale_y + (y - from_y) * scale,
+            ),
         }
     }
 
     pub fn to_pixels(&self, p: Point) -> (i32, i32) {
-        (
-            (p.x * self.scale_x()).round() as i32,
-            self.pixel_y(p.y, p.layout).round() as i32,
-        )
+        let (x, y) = self.pixel(p.x, p.y, p.layout);
+        (x.round() as i32, y.round() as i32)
     }
 
-    fn bounds(&self, r: Region) -> (u32, u32, u32, u32) {
+    fn bounds(&self, area: Region) -> (u32, u32, u32, u32) {
         let (w, h) = self.image.dimensions();
-        let l = ((r.l * self.scale_x()).max(0.0) as u32).min(w - 1);
-        let t = (self.pixel_y(r.t, r.layout).max(0.0) as u32).min(h - 1);
-        let right = ((r.r * self.scale_x()).ceil().max(0.0) as u32).clamp(l + 1, w);
-        let bottom = (self.pixel_y(r.b, r.layout).ceil().max(0.0) as u32).clamp(t + 1, h);
-        (l, t, right, bottom)
+        let (l, t) = self.pixel(area.l, area.t, area.layout);
+        let (r, b) = self.pixel(area.r, area.b, area.layout);
+        let l = (l.max(0.0) as u32).min(w - 1);
+        let t = (t.max(0.0) as u32).min(h - 1);
+        let r = (r.ceil().max(0.0) as u32).clamp(l + 1, w);
+        let b = (b.ceil().max(0.0) as u32).clamp(t + 1, h);
+        (l, t, r, b)
     }
 
     pub fn crop(&self, r: Region) -> RgbImage {

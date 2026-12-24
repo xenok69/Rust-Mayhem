@@ -8,14 +8,13 @@ use crate::screen::{Screen, crate_panels_ready, detect, is_claim_button, is_gree
 use anyhow::Result;
 use serde::Serialize;
 use std::collections::HashMap;
+use std::ops::Range;
 
 const MONEY_GREEN: Rgb = [165, 250, 10];
 const GEM_BLUE: Rgb = [90, 180, 255];
-/// The arrow button next to the pins, when they are showing and when they are tucked away.
-/// The second one is not always equally far from the edge of the screen.
-// The last ones are for fullscreen, where the panel is a little wider.
-const ARROW_OPEN_X: [f32; 5] = [1708.0, 1705.0, 1711.0, 1701.0, 1698.0];
-const ARROW_CLOSED_X: [f32; 5] = [1978.0, 1975.0, 1981.0, 1972.0, 1984.0];
+/// From the middle of the arrow button to the outline on the left and right side of the pins.
+const PINS_LEFT: f32 = 20.3;
+const PINS_RIGHT: f32 = 263.3;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Requirement {
@@ -58,7 +57,7 @@ fn is_missing_red([r, g, b]: Rgb) -> bool {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum PinsPanel {
-    /// Showing, with its arrow button here.
+    /// Showing, with its arrow button here. The rest of the panel can be measured from it.
     Open(Point),
     /// Tucked away behind its arrow button. Clicking that shows the pins.
     Closed(Point),
@@ -71,35 +70,125 @@ pub fn pins_panel(frame: &Frame) -> PinsPanel {
     if detect(frame) != Screen::World {
         return PinsPanel::Missing;
     }
-    let find_at = |x| {
-        let y = (60..900).find(|&y| is_arrow_button(frame, pt(x, y as f32)))?;
-        // The arrow matches over a few rows, so aim for the middle of them.
-        let rows = (y..900).take_while(|&y| is_arrow_button(frame, pt(x, y as f32)));
-        Some(pt(x, y as f32 + (rows.count() - 1) as f32 / 2.0))
-    };
-    let find = |columns: &[f32]| columns.iter().find_map(|&x| find_at(x));
-    if let Some(arrow) = find(&ARROW_OPEN_X) {
-        PinsPanel::Open(arrow)
-    } else if let Some(arrow) = find(&ARROW_CLOSED_X) {
-        PinsPanel::Closed(arrow)
-    } else {
-        PinsPanel::Missing
+    let width = frame.image.width() as f32;
+    // The size of the panel depends on the window and the settings of the game in ways I
+    // do not know, so this is only where to begin. The real size is measured below.
+    let usual = (frame.image.height() as f32 / 1372.0).sqrt() * 1.285;
+    let scales = [1.0, 0.93, 1.08, 0.86, 1.16, 0.8, 1.25, 1.35, 1.46].map(|s| s * usual);
+    for scale in scales {
+        let (left, right) = (width - 330.0 * scale, width - 255.0 * scale);
+        if let Some((x, y)) = find_arrow(frame, left, right, scale)
+            && let Some((x, scale)) = measure_pins(frame, x, y, scale)
+        {
+            return PinsPanel::Open(frame.point_at(x, y).in_panel(scale));
+        }
     }
+    for scale in scales {
+        let (left, right) = (width - 50.0 * scale, width - 12.0 * scale);
+        if let Some((x, y)) = find_arrow(frame, left, right, scale) {
+            return PinsPanel::Closed(frame.point_at(x, y).in_panel(scale));
+        }
+    }
+    PinsPanel::Missing
+}
+
+/// The middle of the topmost arrow button of this size between two sides, in pixels.
+fn find_arrow(frame: &Frame, left: f32, right: f32, scale: f32) -> Option<(f32, f32)> {
+    let (w, h) = frame.image.dimensions();
+    let columns = left.max(0.0) as u32..(right.max(0.0) as u32).min(w);
+    let is_arrow = |x: u32, y: u32| {
+        // Quickly rules out almost every other place.
+        is_arrow_blue(frame.image.get_pixel(x, y).0)
+            && is_arrow_button(frame, frame.point_at(x as f32, y as f32).in_panel(scale))
+            && has_left_side(frame, x as f32, y as f32, scale)
+    };
+    // With many pins, the panel is almost as tall as the window.
+    let (top, bottom) = ((16.0 * scale) as u32, h * 17 / 20);
+    let (first_x, first_y) = (top..bottom)
+        .flat_map(|y| columns.clone().map(move |x| (x, y)))
+        .find(|&(x, y)| is_arrow(x, y))?;
+    // It matches over a few pixels, so aim for the middle of them.
+    let size = (12.0 * scale) as u32;
+    let (mut sum_x, mut sum_y, mut count) = (0, 0, 0);
+    for y in first_y..(first_y + size).min(h) {
+        for x in first_x.saturating_sub(size)..(first_x + size).min(w) {
+            if is_arrow(x, y) {
+                (sum_x, sum_y, count) = (sum_x + x, sum_y + y, count + 1);
+            }
+        }
+    }
+    let middle = |sum: u32| sum as f32 / count as f32;
+    Some((middle(sum_x), middle(sum_y)))
+}
+
+/// Whether there is an arrow button around this pixel. Bright letters on a dark panel and
+/// icons can look like the arrow too, but nothing else has such an outline there.
+fn has_left_side(frame: &Frame, x: f32, y: f32, scale: f32) -> bool {
+    let columns = x - 19.0 * scale..x - 12.0 * scale;
+    let rows = y - 6.0 * scale..y + 6.0 * scale;
+    !outlines(frame, columns, rows, -1).is_empty()
+}
+
+/// Measures the pins next to the arrow at this pixel. Returns where exactly the middle of
+/// the arrow is from left to right, and how many pixels a unit has.
+fn measure_pins(frame: &Frame, x: f32, y: f32, guess: f32) -> Option<(f32, f32)> {
+    let nearest = |side: f32, slack: f32, outside: i32| {
+        let expected = x + side * guess;
+        let columns = expected - slack * guess..expected + slack * guess;
+        let distance = |outline: &f32| (outline - expected).abs();
+        outlines(frame, columns, y..y + 45.0 * guess, outside)
+            .into_iter()
+            .min_by(|a, b| distance(a).total_cmp(&distance(b)))
+    };
+    let left = nearest(PINS_LEFT, 5.0, -1)?;
+    let right = nearest(PINS_RIGHT, 26.0, 1)?;
+    let scale = (right - left) / (PINS_RIGHT - PINS_LEFT);
+    Some((right - PINS_RIGHT * scale, scale))
+}
+
+/// The columns, in pixels, where these rows have a black line with a brighter one next to
+/// it. The game draws both around its panels and buttons, on any background. `outside` is 1
+/// for a right side and -1 for a left side.
+fn outlines(frame: &Frame, columns: Range<f32>, rows: Range<f32>, outside: i32) -> Vec<f32> {
+    let (w, h) = frame.image.dimensions();
+    let rows = rows.start.max(0.0) as u32..(rows.end as u32).min(h);
+    let brightness = |x: i32| {
+        let x = x.clamp(0, w as i32 - 1) as u32;
+        let brightest = |y| frame.image.get_pixel(x, y).0.into_iter().max().unwrap_or(0);
+        let sum: u32 = rows.clone().map(|y| brightest(y) as u32).sum();
+        sum / rows.len().max(1) as u32
+    };
+    let is_outline = |&x: &i32| {
+        let line = brightness(x);
+        let inside = [1, 2].map(|d| brightness(x - d * outside));
+        line < 20 && inside.into_iter().any(|b| b > line + 25)
+    };
+    (columns.start as i32..=columns.end as i32)
+        .filter(is_outline)
+        .map(|x| x as f32)
+        .collect()
+}
+
+fn is_arrow_blue([r, g, b]: Rgb) -> bool {
+    b > 170 && g > 140 && b >= r
 }
 
 /// A light blue triangle on a dark square with a black outline.
 fn is_arrow_button(frame: &Frame, p: Point) -> bool {
-    let around = |l, t, r, b| region(p.x + l, p.y + t, p.x + r, p.y + b);
-    let is_arrow = |[r, g, b]: Rgb| b > 170 && g > 140 && b >= r;
+    // Quickly rules out a blue sky.
+    let corner = frame.sample(p.offset(-9.0, -9.0));
+    if corner.iter().any(|&c| c >= 165) {
+        return false;
+    }
     // The arrow tilts a little, so only part of the middle has to match.
-    if frame.fraction(around(-5.0, -5.0, 5.0, 5.0), is_arrow) < 0.35 {
+    if frame.fraction(p.area(-5.0, -5.0, 5.0, 5.0), is_arrow_blue) < 0.35 {
         return false;
     }
     // The right side may be cut off by the edge of the screen.
     let outline = [
-        around(-20.0, -4.0, -12.0, 4.0),
-        around(-4.0, -20.0, 4.0, -12.0),
-        around(-4.0, 12.0, 4.0, 20.0),
+        p.area(-20.0, -4.0, -12.0, 4.0),
+        p.area(-4.0, -20.0, 4.0, -12.0),
+        p.area(-4.0, 12.0, 4.0, 20.0),
     ];
     let is_black = |c: Rgb| c.iter().all(|&c| c < 45);
     // The button is see-through: almost black at night, gray in front of a bright sky.
@@ -114,7 +203,7 @@ fn is_arrow_button(frame: &Frame, p: Point) -> bool {
         (9.0, 9.0),
     ];
     let shades = inside.map(|(x, y)| {
-        let [r, g, b] = frame.sample(pt(p.x + x, p.y + y));
+        let [r, g, b] = frame.sample(p.offset(x, y));
         r.max(g).max(b)
     });
     let darkest = shades.into_iter().fold(255, u8::min);
@@ -123,12 +212,15 @@ fn is_arrow_button(frame: &Frame, p: Point) -> bool {
         && brightest - darkest < 60
         && outline
             .iter()
-            .all(|&side| frame.fraction(side, is_black) > 0.2)
+            // In a 1080p window the outline is only two pixels wide.
+            .all(|&side| frame.fraction(side, is_black) > 0.12)
 }
 
 /// Whether the game's player list is showing. It can cover the pins and their arrow.
 pub fn leaderboard_open(ocr: &Ocr, frame: &Frame) -> Result<bool> {
-    let area = region(1640.0, 20.0, 2000.0, 330.0);
+    // It belongs to Roblox and does not get smaller with the window.
+    let left = 2000.0 - (346.0 / frame.scale_x()).max(360.0);
+    let area = region(left, 20.0, 2000.0, 330.0);
     for ink in [Ink::OnDark, Ink::White] {
         let is_header = |row: &Vec<Word>| {
             let text = join(row).to_lowercase();
@@ -151,23 +243,42 @@ pub fn located_pins(ocr: &Ocr, frame: &Frame) -> Result<Vec<(Pin, Point)>> {
     let PinsPanel::Open(arrow) = pins_panel(frame) else {
         return Ok(Vec::new());
     };
+    // OCR leaves out a row now and then. The game says how many there are, so try other
+    // sizes until that is right for every pin.
+    let mut best = Vec::new();
+    let mut most = 0;
+    for scale in [3.0, 3.5, 2.5, 4.0] {
+        let pins = read_pins(ocr, frame, arrow, scale)?;
+        let good = pins.iter().filter(|(pin, _)| pin.consistent()).count();
+        if good > 0 && good == pins.len() {
+            return Ok(pins);
+        }
+        if best.is_empty() || good > most {
+            (best, most) = (pins, good);
+        }
+    }
+    Ok(best)
+}
+
+fn read_pins(ocr: &Ocr, frame: &Frame, arrow: Point, scale: f32) -> Result<Vec<(Pin, Point)>> {
     // The arrow sits at the top of the panel, and the panel is centered on the screen.
-    // Its left edge depends on the size of the window, so measure from the arrow.
-    let top = arrow.y - 12.0;
-    let area = region(arrow.x + 30.0, top, 1970.0, (REF_H - top).max(top + 60.0));
+    let to_middle = (REF_H / 2.0 - arrow.y) * frame.scale_y() / arrow.scale(frame);
+    let bottom = (2.0 * to_middle + 12.0).max(48.0);
+    let area = arrow.area(30.0, -12.0, 262.0, bottom);
     let mut pins: Vec<(Pin, Point)> = Vec::new();
     let mut expect_title = false;
     // Quests, milestones and other things can be pinned too. Their rows must not be
     // added to the upgrade above them.
     let mut in_upgrade = false;
     let mut all_ready = false;
-    for row in rows(ocr.words(frame, area, Ink::OnDark)?) {
+    for row in rows(ocr.words_scaled(frame, area, Ink::OnDark, scale)?) {
         let text = join(&row);
-        let y = area.t + row[0].y + row[0].h / 2.0;
+        // How far the row is below the arrow.
+        let y = row[0].y + row[0].h / 2.0 - 12.0;
         if expect_title {
             if let Some((pin, point)) = pins.last_mut() {
                 pin.name = text;
-                *point = pt(1800.0, y);
+                *point = arrow.offset(92.0, y);
             }
             expect_title = false;
         } else if is_indented(&row) {
@@ -184,7 +295,7 @@ pub fn located_pins(ocr: &Ocr, frame: &Frame) -> Result<Vec<(Pin, Point)>> {
             }
         } else if in_upgrade
             && let Some((pin, _)) = pins.last_mut()
-            && let Some(requirement) = requirement(ocr, frame, &row, y)?
+            && let Some(requirement) = requirement(ocr, frame, &row, arrow.offset(0.0, y))?
         {
             pin.requirements.push(requirement);
             if all_ready {
@@ -228,7 +339,13 @@ fn header_counts(text: &str) -> Option<(u32, u32)> {
     Some((a.parse().ok()?, b.parse().ok()?))
 }
 
-fn requirement(ocr: &Ocr, frame: &Frame, row: &[Word], y: f32) -> Result<Option<Requirement>> {
+/// `start` is where the arrow would be if it were on this row.
+fn requirement(
+    ocr: &Ocr,
+    frame: &Frame,
+    row: &[Word],
+    start: Point,
+) -> Result<Option<Requirement>> {
     let name: Vec<Word> = row
         .iter()
         .filter(|w| w.x < 100.0 && w.text.chars().any(char::is_alphabetic))
@@ -237,18 +354,25 @@ fn requirement(ocr: &Ocr, frame: &Frame, row: &[Word], y: f32) -> Result<Option<
     if name.is_empty() {
         return Ok(None);
     }
-    let area = region(1845.0, y - 11.0, 1962.0, y + 11.0);
+    let area = start.area(137.0, -11.0, 254.0, 11.0);
     let green = frame.fraction(area, is_ready_green);
     let red = frame.fraction(area, is_missing_red);
     if green.max(red) < 0.01 {
         return Ok(None);
     }
     let ready = green > red;
-    // A ready row starts with a tick, which is not part of the number.
-    let readings = ocr.short_text(frame, area, Ink::OnDark, ready)?;
-    let amount = agreed(&readings)
-        .and_then(|text| parse::have_need(&text))
-        .filter(|(have, need)| (have >= need) == ready);
+    let mut amount = None;
+    // OCR misses numbers like "0 / 1" at some sizes, so try a few.
+    for scale in [3.0, 4.0, 2.5, 5.0] {
+        // A ready row starts with a tick, which is not part of the number.
+        let readings = ocr.short_text(frame, area, Ink::OnDark, ready, scale)?;
+        amount = agreed(&readings)
+            .and_then(|text| parse::have_need(&text))
+            .filter(|(have, need)| (have >= need) == ready);
+        if amount.is_some() {
+            break;
+        }
+    }
     Ok(Some(Requirement {
         name: parse::known_name(&join(&name)),
         ready,
@@ -271,20 +395,30 @@ fn number(ocr: &Ocr, frame: &Frame, area: Region, ink: Ink) -> Result<Option<f64
     Ok(text.split_whitespace().rev().find_map(parse::amount))
 }
 
-/// Reads a currency two ways, because scenery behind the text can spoil either one.
-/// Returns nothing if the readings contradict each other.
+/// Reads a currency two ways, because scenery behind the text can spoil either one. If the
+/// readings contradict each other, tries other sizes until both ways agree.
 fn currency(ocr: &Ocr, frame: &Frame, area: Region, color: Rgb) -> Result<Option<f64>> {
-    let mut found = None;
-    for ink in [Ink::OnDark, Ink::Color(color)] {
-        let text = ocr.text(frame, area, ink)?;
-        let value = text.split_whitespace().find_map(parse::amount);
-        match (found, value) {
-            (Some(a), Some(b)) if a != b => return Ok(None),
-            (None, _) => found = value,
-            _ => {}
+    let read = |scale| -> Result<[Option<f64>; 2]> {
+        let value = |ink| -> Result<Option<f64>> {
+            let rows = rows(ocr.words_scaled(frame, area, ink, scale)?);
+            let mut words = rows.iter().flatten();
+            Ok(words.find_map(|word| parse::amount(&word.text)))
+        };
+        Ok([value(Ink::OnDark)?, value(Ink::Color(color))?])
+    };
+    match read(3.0)? {
+        [Some(a), Some(b)] if a == b => return Ok(Some(a)),
+        [Some(value), None] | [None, Some(value)] => return Ok(Some(value)),
+        _ => {}
+    }
+    for scale in [2.5, 3.5, 4.0] {
+        if let [Some(a), Some(b)] = read(scale)?
+            && a == b
+        {
+            return Ok(Some(a));
         }
     }
-    Ok(found)
+    Ok(None)
 }
 
 /// The shop centers money and gems together, so the gems move sideways. This looks
@@ -317,8 +451,13 @@ pub fn shop_gems(ocr: &Ocr, frame: &Frame) -> Result<Option<f64>> {
 /// Money and gems on the main view.
 pub fn wallet(ocr: &Ocr, frame: &Frame) -> Result<(Option<f64>, Option<f64>)> {
     Ok((
-        currency(ocr, frame, region(92.0, 575.0, 330.0, 625.0), MONEY_GREEN)?,
-        currency(ocr, frame, region(82.0, 645.0, 260.0, 692.0), GEM_BLUE)?,
+        currency(
+            ocr,
+            frame,
+            frame.menu(92.0, 575.0, 330.0, 625.0),
+            MONEY_GREEN,
+        )?,
+        currency(ocr, frame, frame.menu(82.0, 645.0, 260.0, 692.0), GEM_BLUE)?,
     ))
 }
 
@@ -373,7 +512,7 @@ fn open_seconds(ocr: &Ocr, frame: &Frame) -> Result<Option<u32>> {
 }
 
 pub fn restock_seconds(ocr: &Ocr, frame: &Frame) -> Result<Option<u32>> {
-    let text = ocr.text(frame, shop_region(260.0, 185.0, 374.0, 230.0), Ink::White)?;
+    let text = ocr.text(frame, shop_region(260.0, 185.0, 380.0, 242.0), Ink::White)?;
     Ok(parse::clock(&text))
 }
 

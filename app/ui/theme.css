@@ -1,0 +1,42 @@
+/* The look that both windows share. It is black and white, and lavender marks the few things that
+   matter most: Start, what is ready, and the ore that lights up while the macro runs. Change a
+   color here and it changes everywhere. */
+
+@font-face {
+  /* Geologica, SIL Open Font License 1.1, see geologica-license.txt. */
+  font-family: "Geologica";
+  src: url("geologica.woff2") format("woff2");
+  font-weight: 100 900;
+}
+
+:root {
+  --primary: #bcbbff;
+  --bright: #ffffff;
+  --dark: #0f0f0f;
+  /* The only color beside the three. Just for what went wrong. */
+  --alert: #ff9a8a;
+
+  /* Surfaces, from the deepest to the highest */
+  --well: color-mix(in oklab, var(--dark) 60%, black);
+  --raised: color-mix(in oklab, var(--bright) 7%, var(--dark));
+  --raised-more: color-mix(in oklab, var(--bright) 14%, var(--dark));
+  --raised-most: color-mix(in oklab, var(--bright) 22%, var(--dark));
+  --line: color-mix(in oklab, var(--bright) 13%, var(--dark));
+  --edge: color-mix(in oklab, var(--bright) 48%, var(--dark));
+
+  /* Text on the dark surfaces */
+  --text: color-mix(in oklab, var(--bright) 95%, var(--dark));
+  --soft: color-mix(in oklab, var(--bright) 70%, var(--dark));
+
+  --grain: url("grain.png");
+  --smooth: cubic-bezier(.2, .8, .2, 1); /* quick at first, then settles */
+  --font: "Geologica", "Segoe UI Variable Text", "Segoe UI", sans-serif;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+[hidden] { display: none !important; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after, ::backdrop { transition: none !important; animation: none !important; }
+}

@@ -16,7 +16,7 @@
         "minWidth": 1040,
         "minHeight": 560,
         "center": true,
-        "backgroundColor": "#191D45",
+        "backgroundColor": "#0F0F0F",
         "dragDropEnabled": false
       },
       {
@@ -37,7 +37,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'"
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'"
     }
   },
   "bundle": {

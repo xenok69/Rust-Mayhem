@@ -334,6 +334,40 @@ fn checks_an_affordable_upgrade_when_zoomed_in() {
     assert!(check_point(&frame, Screen::UpgradeTree, tree::CENTER).is_ok());
 }
 
+/// Captured by the macro itself, opened on Start. Moving the picture puts another upgrade in
+/// the middle, like the game does when its pin is clicked.
+#[test]
+fn checks_the_upgrade_in_fullscreen() {
+    let ocr = Ocr::new().unwrap();
+    let start = load("tree_fullscreen");
+    assert_eq!(detect(&start), Screen::UpgradeTree);
+    assert!(check_click(&start, Button::TreeExit).is_ok());
+    assert_eq!(tree::centered(&start), Some(NodeState::Owned));
+    assert!(!tree::centered_pin(&ocr, &start, &pin("Start", 1.0)).unwrap());
+
+    let opened_on = |x: i64, y: i64| {
+        let mut image = image::RgbImage::from_pixel(2560, 1440, image::Rgb([20, 20, 27]));
+        replace(&mut image, &start.image, 1280 - x, 725 - y);
+        let buttons = crop_imm(&start.image, 850, 1200, 860, 240).to_image();
+        replace(&mut image, &buttons, 850, 1200);
+        Frame::new(image)
+    };
+    let frame = opened_on(1855, 658);
+    let is_centered = |name, price| tree::centered_pin(&ocr, &frame, &pin(name, price)).unwrap();
+    assert_eq!(detect(&frame), Screen::UpgradeTree);
+    assert_eq!(tree::centered(&frame), Some(NodeState::Available));
+    // Its long name is too small to read every time, but the price is enough.
+    assert!(is_centered("Moonlit Fortune II", 390_000.0));
+    assert!(is_centered("Unreadable", 390_000.0), "by price");
+    assert!(!is_centered("Arcane Rate I", 104_500.0));
+    assert!(check_point(&frame, Screen::UpgradeTree, tree::CENTER).is_ok());
+
+    // This one is not pinned, so it must not be bought.
+    let frame = opened_on(2201, 326);
+    assert_eq!(tree::centered(&frame), Some(NodeState::Available));
+    assert!(!tree::centered_pin(&ocr, &frame, &pin("Arcane Rate II", 192_500.0)).unwrap());
+}
+
 /// The see-through arrow button is gray in front of a bright sky.
 #[test]
 fn reads_pins_in_front_of_a_bright_sky() {
@@ -361,6 +395,101 @@ fn reads_pins_in_fullscreen() {
     let counts: Vec<_> = pins.iter().map(|p| p.header).collect();
     assert_eq!(counts, [Some((4, 5)), Some((5, 6)), Some((3, 5))]);
     assert!(pins.iter().all(|p| p.consistent()), "{pins:#?}");
+}
+
+/// The main view of a 2560x1372 window, laid out for a window of another size. The game
+/// moves its panels there and resizes them, but never stretches them.
+fn main_view_in(frame: &Frame, (w, h): (u32, u32), pins: f32) -> Frame {
+    let mut image = image::RgbImage::from_pixel(w, h, image::Rgb([60; 3]));
+    let (width, height) = (w as f32, h as f32);
+    // Copies an area, so that a point of it lands on the same point of the new window.
+    let mut place = |[l, t, r, b]: [u32; 4], from: (f32, f32), to: (f32, f32), scale: f32| {
+        let part = crop_imm(&frame.image, l, t, r - l, b - t).to_image();
+        let size = |length: u32| (length as f32 * scale).round() as u32;
+        let part = resize(&part, size(r - l), size(b - t), FilterType::CatmullRom);
+        let at = |side: u32, from: f32, to: f32| (to + (side as f32 - from) * scale) as i64;
+        replace(&mut image, &part, at(l, from.0, to.0), at(t, from.1, to.1));
+    };
+    let menu = width / 2560.0 * (2560.0 / 1372.0 / (width / height).max(16.0 / 9.0)).sqrt();
+    place([0, 448, 435, 896], (0.0, 686.0), (0.0, height / 2.0), menu);
+    let right = (2560.0, 686.0);
+    place([2150, 115, 2560, 1254], right, (width, height / 2.0), pins);
+    let upgrade = (1280.0, 1265.0);
+    let to = (width / 2.0, height * 0.922);
+    let size = (width / 2560.0 + height / 1372.0) / 2.0;
+    place([1203, 1190, 1356, 1361], upgrade, to, size);
+    Frame::new(image)
+}
+
+fn check_pins_in(windows: &[(u32, u32)]) {
+    let ocr = Ocr::new().unwrap();
+    let source = load("live_pins_bright_sky");
+    for &window in windows {
+        let usual = (window.1 as f32 / 1372.0).sqrt();
+        // The space next to the panel and the settings of the game change its size a little.
+        for pins in [usual, usual * 1.12] {
+            let frame = main_view_in(&source, window, pins);
+            assert_eq!(detect(&frame), Screen::World, "{window:?}");
+            let found = hud::located_pins(&ocr, &frame).unwrap();
+            let names: Vec<_> = found.iter().map(|(p, _)| (&*p.name, p.can_buy())).collect();
+            let expected = [
+                ("Heaven", true),
+                ("Arcane Rate I", false),
+                ("Moonlit Fortune II", false),
+            ];
+            assert_eq!(names, expected, "{window:?} at {pins}");
+            assert!(found.iter().all(|(p, _)| p.consistent()), "{found:#?}");
+
+            // The title of the first pin is at (2320, 247) in the original picture.
+            let (x, y) = frame.to_pixels(found[0].1);
+            let title_x = window.0 as f32 - (2560.0 - 2320.0) * pins;
+            let title_y = window.1 as f32 / 2.0 - (686.0 - 247.0) * pins;
+            assert!((x as f32 - title_x).abs() < 40.0, "{window:?}: {x}");
+            assert!((y as f32 - title_y).abs() < 6.0, "{window:?}: {y}");
+        }
+        let frame = main_view_in(&source, window, usual);
+        let wallet = hud::wallet(&ocr, &frame).unwrap();
+        assert_eq!(wallet, (Some(13_714_000.0), Some(153_139.0)), "{window:?}");
+    }
+}
+
+#[test]
+fn reads_pins_with_a_hidden_taskbar() {
+    check_pins_in(&[(1920, 1057), (2560, 1417)]);
+}
+
+#[test]
+fn reads_pins_in_other_fullscreen_sizes() {
+    check_pins_in(&[(1920, 1080), (3840, 2160)]);
+}
+
+#[test]
+fn reads_pins_in_windows_of_another_shape() {
+    check_pins_in(&[(1920, 1017), (1920, 1200), (3440, 1440)]);
+}
+
+/// Captured by the macro itself, with Roblox on one half of the screen.
+#[test]
+fn reads_the_main_view_on_half_a_screen() {
+    let ocr = Ocr::new().unwrap();
+    let frame = load("live_pins_hidden_half_screen");
+    assert_eq!(detect(&frame), Screen::World);
+    let wallet = hud::wallet(&ocr, &frame).unwrap();
+    assert_eq!(wallet, (Some(24_623_000.0), Some(188_930.0)));
+    let PinsPanel::Closed(arrow) = hud::pins_panel(&frame) else {
+        panic!("the pins are tucked away");
+    };
+    let (x, y) = frame.to_pixels(arrow);
+    assert!((x - 1245).abs() < 4 && (y - 254).abs() < 4, "{x}, {y}");
+}
+
+/// "Money" on the dark player list looks a bit like the arrow. The real one is half covered.
+#[test]
+fn letters_are_not_the_pins_arrow() {
+    let frame = load("leaderboard_mock");
+    if let PinsPanel::Closed(p) | PinsPanel::Open(p) = hud::pins_panel(&frame) {
+        assert!((p.x - 1978.0).abs() < 4.0 && p.y > 175.0, "{p:?}");
+    }
 }
 
 #[test]
@@ -532,6 +661,50 @@ fn recognizes_the_shop_in_a_1080p_window() {
     }
     assert!(check_click(&frame, Button::CrateBuy).is_err());
     assert!(check_click(&frame, Button::CrateClaim).is_err());
+}
+
+/// Captured by the macro itself. The panels are larger here than in a window.
+#[test]
+fn recognizes_the_shop_in_fullscreen() {
+    let ocr = Ocr::new().unwrap();
+    let frame = load("crate_shop_fullscreen");
+    assert_eq!(detect(&frame), Screen::CrateShop);
+    let expected = CratePage::Offer(CrateOffer {
+        name: "Uncommon Crate".into(),
+        open_seconds: Some(300),
+        price: Some(750.0),
+        buyable: true,
+        page: Some((3, 6)),
+        restock_seconds: Some(433),
+        gems: Some(168_930.0),
+    });
+    assert_eq!(hud::crate_page(&ocr, &frame).unwrap(), expected);
+    for button in [
+        Button::CrateBuy,
+        Button::CrateNext,
+        Button::CratePrev,
+        Button::CrateClose,
+    ] {
+        assert!(check_click(&frame, button).is_ok(), "{button:?}");
+    }
+    assert!(check_click(&frame, Button::CrateClaim).is_err());
+    // The ends of the Robux price and of "Now 32", which is green instead of pink.
+    for (x, y) in [
+        (1909, 1022),
+        (2429, 1022),
+        (2168, 978),
+        (2168, 1067),
+        (506, 295),
+        (718, 295),
+        (612, 265),
+        (612, 325),
+    ] {
+        // From pixels back to the coordinates of the shop.
+        let below_bar = (y - 58) as f32 / (1440 - 58) as f32;
+        let p = shop_pt(x as f32 / 1.28, 45.3 + below_bar * (1064.0 - 45.3));
+        let zones = robux_zones(Screen::CrateShop);
+        assert!(zones.iter().any(|z| z.contains(p)), "{x}, {y}");
+    }
 }
 
 /// From the first real run: the panels were still sliding in on page 2.

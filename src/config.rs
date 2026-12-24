@@ -41,6 +41,8 @@ pub struct Config {
     pub crate_route: String,
     /// Show what the macro is doing in a small window above the game.
     pub overlay: bool,
+    /// Link to the private server to open when Roblox is not running. Empty means never.
+    pub private_server: String,
     pub discord: DiscordConfig,
 }
 
@@ -148,6 +150,7 @@ impl Default for Config {
             max_crates_per_visit: 5,
             crate_route: "crates".into(),
             overlay: true,
+            private_server: String::new(),
             discord: DiscordConfig::default(),
         }
     }
@@ -370,6 +373,7 @@ mod tests {
         let config: Config = serde_json::from_str(old).unwrap();
         assert_eq!(config.goals[0].bought, Alert::Off);
         assert_eq!(config.crates[0].in_stock, Alert::Off);
+        assert_eq!(config.private_server, "");
         let text = serde_json::to_string(&Alert::Everyone).unwrap();
         assert_eq!(text, r#""everyone""#, "main.js uses these names");
     }

@@ -7,7 +7,7 @@ use image::{Rgb, RgbImage};
 use std::ffi::c_void;
 use std::thread::sleep;
 use std::time::Duration;
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT, RECT};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow};
 use windows::Win32::System::Threading::*;
@@ -46,6 +46,59 @@ pub fn keep_on_top(hwnd: *mut c_void) {
     let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
     // Fails only if the window is already gone.
     let _ = unsafe { SetWindowPos(HWND(hwnd), Some(HWND_TOPMOST), 0, 0, 0, 0, flags) };
+}
+
+/// An icon for the title bar and the taskbar, each in its own size.
+pub struct WindowIcon {
+    small: HICON,
+    big: HICON,
+}
+
+// Windows allows using an icon from any thread.
+unsafe impl Send for WindowIcon {}
+unsafe impl Sync for WindowIcon {}
+
+impl WindowIcon {
+    /// From a whole .ico file with PNG pictures. Never freed, so load each one only once.
+    pub fn load(ico: &[u8]) -> Result<Self> {
+        let load = |metric| {
+            let size = unsafe { GetSystemMetricsForDpi(metric, GetDpiForSystem()) };
+            let picture = ico_picture(ico, size as u32).context("the icon is damaged")?;
+            let version = 0x0003_0000; // Windows wants exactly this.
+            let icon = unsafe {
+                CreateIconFromResourceEx(picture, true, version, size, size, LR_DEFAULTCOLOR)
+            };
+            icon.context("the icon could not be loaded")
+        };
+        Ok(Self {
+            small: load(SM_CXSMICON)?,
+            big: load(SM_CXICON)?,
+        })
+    }
+
+    /// Gives this icon to one of our own windows.
+    pub fn show(&self, hwnd: *mut c_void) {
+        for (kind, icon) in [(ICON_SMALL, self.small), (ICON_BIG, self.big)] {
+            let (kind, icon) = (WPARAM(kind as usize), LPARAM(icon.0 as isize));
+            // Without waiting for the window, because that may be waiting for this thread.
+            // Fails only if the window is already gone.
+            let _ = unsafe { PostMessageW(Some(HWND(hwnd)), WM_SETICON, kind, icon) };
+        }
+    }
+}
+
+/// The smallest picture in an .ico file that is at least this wide, or else the widest.
+fn ico_picture(ico: &[u8], size: u32) -> Option<&[u8]> {
+    let count = u16::from_le_bytes(ico.get(4..6)?.try_into().ok()?);
+    let entries = ico.get(6..)?.chunks_exact(16).take(count.into());
+    let width = |entry: &&[u8]| if entry[0] == 0 { 256 } else { entry[0].into() };
+    let entry = (entries.clone())
+        .filter(|entry| width(entry) >= size)
+        .min_by_key(width)
+        .or_else(|| entries.max_by_key(width))?;
+    let number = |at: usize| Some(u32::from_le_bytes(entry[at..at + 4].try_into().ok()?) as usize);
+    let (length, start) = (number(8)?, number(12)?);
+    ico.get(start..start.checked_add(length)?)
 }
 
 unsafe extern "system" fn collect(hwnd: HWND, list: LPARAM) -> BOOL {
@@ -137,6 +190,11 @@ impl GameWindow {
         unsafe { GetForegroundWindow() == self.hwnd }
     }
 
+    /// False once Roblox was closed, also if it only hides next to the clock.
+    pub fn is_open(&self) -> bool {
+        unsafe { IsWindow(Some(self.hwnd)).as_bool() && IsWindowVisible(self.hwnd).as_bool() }
+    }
+
     /// A minimized window cannot be captured, but the game in it goes on.
     pub fn is_minimized(&self) -> bool {
         unsafe { IsIconic(self.hwnd) }.as_bool()
@@ -216,5 +274,26 @@ impl GameWindow {
             let i = (y as usize * w as usize + x as usize) * 4;
             Rgb([pixels[i + 2], pixels[i + 1], pixels[i]])
         })))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_right_size_in_an_icon() {
+        for ico in [
+            &include_bytes!("../app/icons/icon.ico")[..],
+            include_bytes!("../app/icons/icon-waiting.ico"),
+            include_bytes!("../app/icons/icon-stopped.ico"),
+        ] {
+            for (size, expected) in [(16, 16), (17, 20), (32, 32), (100, 128), (999, 256)] {
+                let picture = image::load_from_memory(ico_picture(ico, size).unwrap()).unwrap();
+                assert_eq!(picture.width(), expected, "for {size}");
+            }
+            WindowIcon::load(ico).unwrap();
+        }
+        assert!(ico_picture(b"not an icon", 16).is_none());
     }
 }

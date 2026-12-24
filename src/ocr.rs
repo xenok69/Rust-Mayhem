@@ -86,10 +86,10 @@ impl Ocr {
         area: Region,
         ink: Ink,
         skip_first_glyph: bool,
+        scale: f32,
     ) -> Result<Vec<String>> {
         const COPIES: u32 = 4;
         const PAD: u32 = 24;
-        let scale = 3.0;
         let w = ((area.r - area.l) * scale) as u32;
         let h = ((area.b - area.t) * scale) as u32;
         let crop = imageops::resize(&frame.crop(area), w, h, imageops::FilterType::CatmullRom);

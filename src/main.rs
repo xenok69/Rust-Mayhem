@@ -169,7 +169,10 @@ fn status(frame: &Frame) -> Result<()> {
                 println!("{:>3},{:>3}  {:?}", node.q, node.r, node.state);
             }
         }
-        Screen::CrateShop => println!("{:#?}", hud::crate_offer(&ocr, frame)?),
+        Screen::CrateShop => {
+            println!("{:#?}", hud::crate_offer(&ocr, frame)?);
+            println!("The macro sees: {:?}", hud::crate_page(&ocr, frame)?);
+        }
         Screen::Loading => println!("A new world is loading."),
         Screen::Cutscene => println!("A cutscene is playing."),
         Screen::Unknown => println!("Not a screen I know, so the macro would not click."),

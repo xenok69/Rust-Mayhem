@@ -19,7 +19,6 @@ pub enum Screen {
 
 const EXIT_RED: Rgb = [235, 61, 67];
 const POWERS_PINK: Rgb = [254, 144, 255];
-const VIEW_ALL_BLUE: Rgb = [36, 165, 255];
 
 pub fn is_green_button([r, g, b]: Rgb) -> bool {
     g > 200 && r > 110 && r < 215 && b < 150
@@ -32,6 +31,12 @@ pub fn is_robux_pink([r, g, b]: Rgb) -> bool {
 
 fn is_chevron_green([r, g, b]: Rgb) -> bool {
     g > 170 && r > 110 && b < 130 && g > r
+}
+
+/// The View All button. It gets darker towards the bottom, and in fullscreen it is a little
+/// higher up than in a window.
+fn is_view_all_blue([r, g, b]: Rgb) -> bool {
+    r < 75 && (135..195).contains(&g) && b > 225
 }
 
 fn is_icon_blue([r, g, b]: Rgb) -> bool {
@@ -55,7 +60,7 @@ fn has_page_arrows(frame: &Frame) -> bool {
 pub fn crate_panels_ready(frame: &Frame) -> bool {
     [110.0, 460.0]
         .iter()
-        .all(|&x| close(frame.sample(shop_pt(x, 937.0)), VIEW_ALL_BLUE, 30))
+        .all(|&x| is_view_all_blue(frame.sample(shop_pt(x, 933.0))))
 }
 
 /// Three white boxes jump up and down above the "Loading ..." line.
@@ -106,7 +111,7 @@ pub fn detect(frame: &Frame) -> Screen {
     // HUD icons bob slightly, so measure how much of the area has the right color.
     // Only the left half of the arrow: a red badge can cover the right half.
     let upgrade = frame.fraction(region(976.0, 955.0, 1000.0, 1010.0), is_chevron_green);
-    let shop = frame.fraction(region(22.0, 370.0, 96.0, 428.0), is_icon_blue);
+    let shop = frame.fraction(frame.menu(22.0, 370.0, 96.0, 428.0), is_icon_blue);
     if upgrade > 0.25 && shop > 0.15 {
         return Screen::World;
     }
@@ -171,13 +176,14 @@ impl Button {
     }
 }
 
-/// Areas that cost real money. No click may ever land in one.
+/// Areas that cost real money. No click may ever land in one. They are a little larger than
+/// the buttons, which are bigger in fullscreen.
 pub fn robux_zones(screen: Screen) -> &'static [Region] {
     const CRATE_SHOP: &[Region] = &[
-        shop_region(1500.0, 712.0, 1912.0, 802.0), // buy this crate with Robux
-        shop_region(376.0, 176.0, 556.0, 238.0),   // restock now with Robux
+        shop_region(1484.0, 712.0, 1925.0, 802.0), // buy this crate with Robux
+        shop_region(364.0, 176.0, 572.0, 252.0),   // restock now with Robux
         // Skip and Luck Boost buttons. These are green and blue as well as pink.
-        shop_region(1760.0, 520.0, 1912.0, 812.0),
+        shop_region(1760.0, 520.0, 1925.0, 812.0),
     ];
     match screen {
         Screen::CrateShop => CRATE_SHOP,

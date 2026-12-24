@@ -9,8 +9,8 @@ const $ = (id) => document.getElementById(id);
 let config = null; // same fields as Config in src/config.rs
 let routeExists = true;
 let running = false;
+let busy = false; // buying something, instead of waiting
 let paused = false;
-let task = "idle"; // or "crates" or "upgrades"
 let stopping = false;
 let scanning = false;
 let activity = "Ready to start";
@@ -20,6 +20,8 @@ let nextVisit = null; // time of the next crate visit in milliseconds
 let robuxCrates = []; // names of crates that cost Robux, which the macro never buys
 let languagePack = { state: "installed" }; // same as LanguagePack in app/src/main.rs
 const offers = new Map(); // crate name -> latest offer seen in the shop
+const emptyShop = () => ({ slots: new Map(), complete: false, checked: null, visiting: false });
+let shop = emptyShop(); // what the crate shop had for sale at the last visit
 let past = { sessions: [], cutscenes: [] }; // same as History in src/history.rs
 let update = null; // same as Update in app/src/main.rs
 let updateOpen = null; // whether the player opened or closed the prompt, null before that
@@ -78,18 +80,31 @@ function shortTime(seconds) {
   return `${date.toLocaleDateString("en-GB", { day: "numeric", month: "short" })}, ${time}`;
 }
 
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+
+/** Plays a short movement towards how the element looks anyway. */
+function animate(element, from, duration) {
+  if (!calm.matches && !document.hidden) element.animate([from, {}], { duration, easing: "cubic-bezier(.2, .8, .2, 1)" });
+}
+
 const times = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
-function setValue(id, text) {
-  $(id).textContent = text ?? "Unknown";
-  $(id).classList.toggle("unknown", text == null);
+function setValue(id, value) {
+  const text = String(value ?? "Unknown");
+  if ($(id).textContent === text) return;
+  // Not the first time, when the page fills up.
+  if ($(id).textContent) animate($(id), { opacity: 0, transform: "translateY(7px)" }, 260);
+  $(id).textContent = text;
+  $(id).classList.toggle("unknown", value == null);
 }
 
 function log(level, text) {
   const list = $("log");
   const time = new Date().toLocaleTimeString("en-GB");
   const spokenLevel = level === "info" ? null : el("span", { className: "hidden-text" }, `${level}: `);
-  list.append(el("li", { className: level }, el("time", {}, time), el("i"), el("p", {}, spokenLevel, text)));
+  const entry = el("li", { className: level }, el("time", {}, time), el("i"), el("p", {}, spokenLevel, text));
+  list.append(entry);
+  animate(entry, { opacity: 0, transform: "translateX(-6px)" }, 240);
   while (list.children.length > 500) list.firstChild.remove();
   if (logFollows) list.scrollTop = list.scrollHeight;
 }
@@ -108,15 +123,31 @@ window.addEventListener("resize", () => {
 
 const tabs = [...document.querySelectorAll('[role="tab"]')];
 
+/** Puts the white shape behind the open tab. The style sheet lets it slide there. */
+function markTab() {
+  const { offsetLeft, offsetWidth } = tabs.find((tab) => tab.tabIndex === 0);
+  const list = tabs[0].parentElement;
+  list.style.setProperty("--left", `${offsetLeft}px`);
+  list.style.setProperty("--width", `${offsetWidth}px`);
+}
+// Also when the font has loaded or the window gets narrow.
+new ResizeObserver(markTab).observe(tabs[0].parentElement);
+
 function showTab(name) {
-  for (const tab of tabs) {
-    const selected = tab.id === `${name}-tab`;
+  const before = tabs.findIndex((tab) => tab.tabIndex === 0);
+  const now = tabs.findIndex((tab) => tab.id === `${name}-tab`);
+  tabs.forEach((tab, index) => {
+    const selected = index === now;
     tab.setAttribute("aria-selected", selected);
     tab.tabIndex = selected ? 0 : -1;
     $(tab.getAttribute("aria-controls")).hidden = !selected;
-  }
+  });
+  markTab();
+  if (name !== "discord") showWebhook(false);
+  // The new page comes from the side on which its tab is.
+  if (now !== before) animate($(name), { opacity: 0, transform: `translateX(${now > before ? 18 : -18}px)` }, 280);
   // Entries that came in while the log was hidden could not scroll it.
-  if (name === "farm" && logFollows) $("log").scrollTop = $("log").scrollHeight;
+  if (name === "setup" && logFollows) $("log").scrollTop = $("log").scrollHeight;
   if (name === "stats") renderRuntime();
 }
 
@@ -152,7 +183,7 @@ async function save() {
   unsaved = false;
   try {
     await invoke("save_config", { config });
-    $("saved").textContent = running ? "Saved for the next start" : "Saved";
+    $("saved").textContent = "Saved";
     if (error?.isSaveError) showError(null);
     return true;
   } catch (reason) {
@@ -172,8 +203,12 @@ function showError(newError) {
 function renderStatus() {
   document.body.classList.toggle("running", running);
   document.body.classList.toggle("paused", paused);
-  document.body.dataset.task = task;
-  $("status").textContent = activity;
+  document.body.classList.toggle("stopping", stopping);
+  document.body.classList.toggle("busy", running && !paused && busy);
+  if ($("status").textContent !== activity) {
+    animate($("status"), { opacity: 0, transform: "translateY(8px)" }, 320);
+    $("status").textContent = activity;
+  }
   $("status").title = activity;
 
   $("run").disabled = !config || stopping || scanning;
@@ -195,7 +230,7 @@ function renderStatus() {
   $("goals").inert = scanning;
 
   renderUpdate(); // Whether it can restart depends on the macro.
-  const note = running ? "You can change things while the macro runs. Upgrades, crates and Discord apply on the next start." : null;
+  const note = running ? "You can change things while the macro runs. Everything except the status bar applies on the next start." : null;
   $("notice").hidden = !error && !note;
   $("notice").className = error ? "error" : "";
   $("notice").querySelector("p").textContent = error?.text ?? note;
@@ -226,7 +261,7 @@ setInterval(renderCountdown, 250);
 
 // ---------- Upgrades ----------
 
-/** Same rule as Pin::can_buy in src/hud.rs, so READY means the macro would really buy it. */
+/** Same rule as Pin::can_buy in src/hud.rs, so Ready means the macro would really buy it. */
 function isReady(pin) {
   const count = pin.requirements.length;
   const headerAgrees = pin.header?.[0] === count && pin.header?.[1] === count;
@@ -283,9 +318,9 @@ function renderGoals() {
       { draggable: true },
       el("span", { className: "grip", title: "Drag to reorder" }, icon("grip-vertical")),
       // Only upgrades that are switched on count for the order.
-      el("span", { className: "hex" }, goal.enabled ? String(++rank) : ""),
+      el("span", { className: "rank" }, goal.enabled ? String(++rank) : ""),
       el("div", { className: "goal" }, el("p", { className: "name" }, goal.name), needsLine(pin)),
-      ready ? el("span", { className: "ready" }, "READY") : null,
+      ready ? el("span", { className: "ready", title: "The macro can buy this now" }, "Ready") : null,
       el(
         "span",
         { className: "order" },
@@ -314,14 +349,12 @@ function renderGoals() {
     (target ?? $("scan")).focus();
   }
 
-  // Slide rows from their old place, so it is clear what moved.
-  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    for (const row of rows) {
-      const distance = (oldTops.get(row.dataset.name) ?? row.offsetTop) - row.offsetTop;
-      if (distance !== 0) {
-        row.animate([{ transform: `translateY(${distance}px)` }, { transform: "none" }], { duration: 160, easing: "ease-out" });
-      }
-    }
+  // Slide rows from their old place, so it is clear what moved. New ones fade in.
+  for (const row of rows) {
+    const oldTop = oldTops.get(row.dataset.name);
+    const distance = (oldTop ?? row.offsetTop) - row.offsetTop;
+    if (distance !== 0) animate(row, { transform: `translateY(${distance}px)` }, 240);
+    else if (oldTop == null && oldTops.size > 0) animate(row, { opacity: 0 }, 300);
   }
 
   $("no-goals").hidden = goals.length > 0;
@@ -406,17 +439,16 @@ function renderCrates() {
     };
     const facts = el("p", { className: "facts" });
     if (locked) facts.append("Costs Robux, so the macro never buys it");
-    else if (offer?.price != null) facts.append(el("span", {}, icon("gem"), shortNumber(offer.price)));
+    else if (offer?.price != null) facts.append(el("span", {}, `${shortNumber(offer.price)} gems`));
     if (!locked && offer?.open_seconds != null) {
       facts.append(el("span", {}, `Opens in ${duration(offer.open_seconds)}`));
     }
-    const shop = locked ? null : inShop(rule.name);
-    if (shop) facts.append(shop);
+    const stock = locked ? null : inShop(rule.name);
+    if (stock) facts.append(stock);
     const text = el("div", { className: "goal" }, el("p", { className: "name" }, rule.name), facts.firstChild ? facts : null);
     const control = locked ? el("span", { className: "lock" }, toggle, icon("lock")) : toggle;
-    return el("li", { className: locked ? "locked" : "" }, el("label", {}, icon("package"), text, control));
+    return el("li", { className: locked ? "locked" : "" }, el("label", {}, text, control));
   });
-  rows.forEach((row, i) => (row.dataset.crate = config.crates[i].name)); // The style sheet colors them.
 
   const focusedName = document.activeElement?.closest("#crates") && document.activeElement.dataset.name;
   $("crates").replaceChildren(...rows);
@@ -429,12 +461,27 @@ function renderCrates() {
   $("no-route").querySelector("code").textContent = `cargo run -- record ${config.crate_route}`;
 }
 
-/** How many of a crate the shop had in the last sessions, or null before the first visit. */
+/** How many of a crate the shop has, or null while that is not known. */
 function inShop(name) {
-  if (past.sessions.every((s) => s.in_shop.length === 0)) return null;
-  const { count = 0 } = sumTallies(past.sessions, "in_shop").find((t) => t.name === name) ?? {};
-  const title = `The shop had ${count} of these in the last ${times(past.sessions.length, "session")}`;
-  return el("span", { className: "in-shop", title }, icon("store"), `${count}× in shop`);
+  const count = [...shop.slots.values()].filter((sold) => sold === name).length;
+  // Until every slot was read, it may still turn up.
+  if (count === 0 && !shop.complete) return null;
+  const { count: before = 0 } = sumTallies(past.sessions, "in_shop").find((t) => t.name === name) ?? {};
+  const title = `At the last visit. In the last ${times(past.sessions.length, "session")}, the shop had ${before} of these.`;
+  return el("span", { title }, `${count}× in shop`);
+}
+
+/** Starts counting anew with every visit, and takes over the full list at its end. */
+function shopChanged({ task, stock }) {
+  const visiting = task === "crates";
+  const before = shop;
+  if (visiting && !shop.visiting) shop = { ...emptyShop(), checked: shop.checked };
+  // Also without what the macro just bought.
+  if (stock && stock.checked !== shop.checked) {
+    shop = { slots: new Map(stock.crates.map((c, i) => [i, c.name])), complete: !stock.incomplete, checked: stock.checked };
+  }
+  shop.visiting = visiting;
+  if (shop !== before) renderCrates();
 }
 
 /** Checks both number fields. Good values go into the config, bad ones are marked. */
@@ -458,6 +505,8 @@ function readLimits() {
 function crateSeen(offer) {
   if (!offer.name) return;
   offers.set(offer.name, offer);
+  // By slot, because the macro can look at the same one twice.
+  if (offer.page) shop.slots.set(offer.page[0], offer.name);
   // The Rust side adds and saves new crates the same way.
   if (!config.crates.some((c) => c.name === offer.name)) config.crates.push({ name: offer.name, buy: false });
   renderCrates();
@@ -487,10 +536,9 @@ const ALERT_KINDS = {
     title: "Crate alerts",
     about: "Get a message with a screenshot of the game when the shop sells a crate, or when the macro buys it.",
     item: "Crate",
-    columns: [["in_stock", "store", "In stock"], ["bought", "shopping-cart", "Bought"]],
+    columns: [["in_stock", "In stock"], ["bought", "Bought"]],
     // The macro never buys these, and it does not see when they are for sale.
     items: () => config.crates.filter((c) => !robuxCrates.includes(c.name)),
-    icon: "package",
     none: "",
   },
   goals: {
@@ -498,30 +546,25 @@ const ALERT_KINDS = {
     title: "Upgrade alerts",
     about: "Get a message with a screenshot of the game when the macro buys an upgrade.",
     item: "Upgrade",
-    columns: [["bought", "shopping-cart", "Bought"]],
+    columns: [["bought", "Bought"]],
     items: () => config.goals,
-    icon: "chevrons-up",
     none: "There are no upgrades in the list yet. Pin some in the game and scan them first.",
   },
 };
 let alertsOpen = null; // the key of the open one
 
-/** Marks the buttons, and draws the open window again if its list changed. */
+/** Draws the open window again if its list changed. */
 function renderAlerts() {
-  for (const { button, items, columns } of Object.values(ALERT_KINDS)) {
-    const on = items().some((item) => columns.some(([key]) => (item[key] ?? "off") !== "off"));
-    $(button).classList.toggle("on", on);
-  }
   if (!alertsOpen) return;
   renderAlertProblems();
-  const { items, columns, icon: rowIcon } = ALERT_KINDS[alertsOpen];
+  const { items, columns } = ALERT_KINDS[alertsOpen];
   // Only then, because drawing it again would close a menu that the player has open.
   const names = JSON.stringify(items().map((item) => item.name));
   const body = $("alerts").querySelector("tbody");
   if (body.dataset.names === names) return;
   body.dataset.names = names;
   body.replaceChildren(...items().map(({ name }) => {
-    const cells = columns.map(([key, , label]) => {
+    const cells = columns.map(([key, label]) => {
       const mayPingEveryone = alertsOpen === "crates" && name === EVERYONE_CRATE;
       const allowed = Object.entries(ALERTS).filter(([value]) => value !== "everyone" || mayPingEveryone);
       const options = allowed.map(([value, text]) => el("option", { value }, text));
@@ -540,9 +583,7 @@ function renderAlerts() {
       };
       return el("td", {}, select);
     });
-    const row = el("tr", {}, el("th", { scope: "row" }, el("span", {}, icon(rowIcon), name)), ...cells);
-    if (alertsOpen === "crates") row.dataset.crate = name;
-    return row;
+    return el("tr", {}, el("th", { scope: "row" }, name), ...cells);
   }));
   $("alerts").querySelector("table").hidden = items().length === 0;
   $("alerts").querySelector(".none").hidden = items().length > 0;
@@ -565,10 +606,10 @@ function openAlerts(kind) {
   alertsOpen = kind;
   const { title, about, item, columns, none } = ALERT_KINDS[kind];
   const dialog = $("alerts");
-  $("alerts-title").querySelector("span").textContent = title;
+  $("alerts-title").textContent = title;
   dialog.querySelector(".about").textContent = about;
   dialog.querySelector(".none").textContent = none;
-  const headings = columns.map(([, name, label]) => el("th", { scope: "col" }, el("span", {}, icon(name), label)));
+  const headings = columns.map(([, label]) => el("th", { scope: "col" }, label));
   dialog.querySelector("thead tr").replaceChildren(el("th", { scope: "col" }, item), ...headings);
   delete dialog.querySelector("tbody").dataset.names;
   renderAlerts();
@@ -644,7 +685,7 @@ function renderSessions() {
   };
   const rows = past.sessions.map((session, i) => {
     const current = running && i === past.sessions.length - 1;
-    const heading = el("span", {}, shortTime(session.started), current ? el("span", { className: "ready" }, paused ? "PAUSED" : "RUNNING") : null);
+    const heading = el("span", {}, shortTime(session.started), current ? el("span", { className: "ready" }, paused ? "Paused" : "Running") : null);
     return row(heading, session.seconds, [session], current ? "current" : "");
   });
   const sum = past.sessions.reduce((seconds, s) => seconds + s.seconds, 0);
@@ -659,7 +700,7 @@ function renderCutscenes() {
   const rows = past.cutscenes.map(({ block, rarity, time }) => {
     const chance = rarity == null ? "Rarity could not be read" : `1 in ${rarity.toLocaleString("en-US")}`;
     const text = el("div", { className: "goal" }, el("p", { className: "name" }, block ?? "Unknown block"), el("p", { className: "about" }, chance));
-    return el("li", {}, icon("clapperboard"), text, el("time", {}, shortTime(time)));
+    return el("li", {}, text, el("time", {}, shortTime(time)));
   });
   $("cutscenes").replaceChildren(...rows.reverse());
   $("no-cutscenes").hidden = rows.length > 0;
@@ -667,36 +708,31 @@ function renderCutscenes() {
 
 // The lists behind the numbers at the top. The keys are the ids of those numbers.
 const TALLIES = {
-  "upgrades-bought": { title: "Upgrades bought", list: "upgrades", icon: "chevrons-up", none: "No upgrades bought" },
-  "crates-bought": { title: "Crates bought", list: "crates", icon: "package", none: "No crates bought" },
-  "biomes-visited": { title: "Biomes visited", list: "biomes", icon: "map", none: "No biomes loaded" },
+  "upgrades-bought": { title: "Upgrades bought", list: "upgrades", none: "No upgrades bought" },
+  "crates-bought": { title: "Crates bought", list: "crates", none: "No crates bought" },
+  "biomes-visited": { title: "Biomes visited", list: "biomes", none: "No biomes loaded" },
 };
 let talliesOpen = null; // the key of the open one
 let talliesScope = "session"; // or "all"
 
 function renderTallies() {
-  const { title, list, icon: rowIcon, none } = TALLIES[talliesOpen];
+  const { title, list, none } = TALLIES[talliesOpen];
   const dialog = $("tallies");
   const all = talliesScope === "all";
   const sessions = all ? past.sessions : hasSession ? past.sessions.slice(-1) : [];
-  $("tallies-title").querySelector("use").setAttribute("href", `#i-${rowIcon}`);
-  $("tallies-title").querySelector("span").textContent = title;
+  $("tallies-title").textContent = title;
   dialog.querySelector('[data-scope="all"]').textContent = past.sessions.length > 1 ? `Last ${past.sessions.length} sessions` : "All sessions";
   for (const button of dialog.querySelectorAll("[data-scope]")) {
     button.setAttribute("aria-pressed", button.dataset.scope === talliesScope);
   }
   const rows = sumTallies(sessions, list).map(({ name, count, last }) => {
-    const row = el(
+    return el(
       "li",
       {},
-      icon(rowIcon),
       el("p", { className: "goal name" }, name),
       el("time", { title: "The last time" }, shortTime(last)),
       el("span", { className: "count" }, `${count}×`),
     );
-    if (list === "crates") row.dataset.crate = name;
-    if (list === "biomes") row.dataset.biome = name;
-    return row;
   });
   dialog.querySelector("ol").replaceChildren(...rows);
   dialog.querySelector("ol").hidden = rows.length === 0;
@@ -789,7 +825,7 @@ function openUpdate(open) {
 
 $("version").querySelector("button").onclick = () => openUpdate(true);
 $("update-later").onclick = () => openUpdate(false);
-$("update-page").onclick = () => invoke("open_releases");
+for (const id of ["update-page", "open-releases"]) $(id).onclick = () => invoke("open_releases");
 $("update-install").onclick = async () => {
   // The app closes at the end of this, so nothing may be left to save.
   if (unsaved && !(await save())) return;
@@ -810,7 +846,7 @@ function renderLanguagePack() {
     installed: ["", "", null],
     missing: [
       "Windows is missing the English language pack",
-      "The macro needs it to read the game. You can start without it, but then it only holds space and notices cutscenes.",
+      "The macro reads the text in the game with it. It is an optional part of Windows. You can start without it, but then the macro only holds space and notices cutscenes.",
       "Install",
     ],
     asking: ["Waiting for your permission", "Windows asks whether PowerShell may install the language pack.", null],
@@ -847,8 +883,7 @@ $("pack").querySelector("button").onclick = () => invoke("install_language_pack"
 
 $("run").onclick = async () => {
   if (!running) return start();
-  stopping = true;
-  renderStatus();
+  stoppingNow();
   await invoke("stop"); // The "finished" event does the rest.
 };
 $("pause").onclick = () => invoke("pause");
@@ -860,15 +895,17 @@ window.addEventListener("keydown", (event) => {
 
 async function start() {
   if (!readLimits()) {
-    showTab("farm");
+    showTab("setup");
     document.querySelector('.limits [aria-invalid="true"]').focus();
     return;
   }
   if (!(await save())) return;
   // Set before the call, because a run that fails at once can finish before the call returns.
   running = true;
+  busy = false;
+  shop = emptyShop();
+  renderCrates();
   hasSession = true;
-  task = "idle";
   activity = "Starting";
   showError(null);
   renderCountdown();
@@ -955,6 +992,16 @@ function showDiscord() {
   readDiscord();
 }
 
+/** Shows the webhook link or hides it behind dots. */
+function showWebhook(shown) {
+  $("webhook").type = shown ? "text" : "password";
+  const eye = $("webhook-eye");
+  eye.title = shown ? "Hide the link" : "Show the link";
+  eye.setAttribute("aria-label", shown ? "Hide the webhook link" : "Show the webhook link");
+  eye.querySelector("use").setAttribute("href", shown ? "#i-eye-off" : "#i-eye");
+}
+$("webhook-eye").onclick = () => showWebhook($("webhook").type === "password");
+
 /** "" -> null (never), "1M" -> 1000000, anything else or less than `least` -> undefined */
 function parseRarity(text, least) {
   if (text.trim() === "") return null;
@@ -1038,6 +1085,58 @@ async function sendTest(command) {
 $("discord-test").onclick = () => sendTest("test_discord");
 $("screenshot-test").onclick = () => sendTest("test_screenshot");
 
+// ---------- Private server ----------
+
+let opening = false;
+
+/** Same rule as PrivateServer::from_link in src/server.rs. */
+function isServerLink(text) {
+  if (!text.startsWith("https://") || !URL.canParse(text)) return false;
+  const url = new URL(text);
+  if (!["www.roblox.com", "roblox.com"].includes(url.host)) return false;
+  const path = url.pathname.split("/").filter(Boolean);
+  if (path.length > 1 && !["games", "share", "share-links"].includes(path[0])) path.shift();
+  const value = (name) => [...url.searchParams].find(([key]) => key.toLowerCase() === name)?.[1] ?? "";
+  const isCode = (code) => /^[\w-]+$/.test(code);
+  if (path.length === 1 && path[0].startsWith("share")) return value("type").toLowerCase() === "server" && isCode(value("code"));
+  return path[0] === "games" && /^\d+$/.test(path[1] ?? "") && isCode(value("privateserverlinkcode"));
+}
+
+/** Checks the link. A good one goes into the config, a bad one is marked. */
+function readServer() {
+  const link = $("server-link").value.trim();
+  const valid = link === "" || isServerLink(link);
+  $("server-link").setAttribute("aria-invalid", !valid);
+  $("server-error").textContent = valid ? "" : "This is not a private server link. It starts with https://www.roblox.com/share or /games.";
+  if (valid) config.private_server = link;
+  $("server-open").disabled = opening || running || link === "" || !valid;
+  return valid;
+}
+
+$("server-link").oninput = () => {
+  $("server-result").textContent = "";
+  const valid = readServer();
+  changed();
+  if (!valid) $("saved").textContent = "Not saved yet";
+};
+
+$("server-open").onclick = async () => {
+  if (!(await save())) return;
+  opening = true;
+  readServer();
+  $("server-result").className = "";
+  $("server-result").textContent = "Opening";
+  try {
+    await invoke("open_private_server");
+    $("server-result").textContent = "Roblox is opening. This can take a moment.";
+  } catch (reason) {
+    $("server-result").className = "error";
+    $("server-result").textContent = `Not opened: ${reason}`;
+  }
+  opening = false;
+  readServer();
+};
+
 // ---------- What the Rust side reports ----------
 
 function finished(reason) {
@@ -1055,9 +1154,18 @@ function finished(reason) {
   if (unsaved) save();
 }
 
+/** The run ends soon, by F3 or the button. Shown at once, so that the player sees it worked. */
+function stoppingNow() {
+  if (!running || stopping) return;
+  stopping = true;
+  activity = "Stopping";
+  renderStatus();
+}
+
 function pauseChanged(now) {
   const seconds = currentRuntime();
   paused = now;
+  busy = false; // until the next report
   setRuntime(seconds);
   renderSessions();
   activity = paused ? "Paused" : "Continuing";
@@ -1068,13 +1176,12 @@ function botEvent({ type, data }) {
   if (type === "log") {
     log(data.level, data.text);
   } else if (type === "stats") {
-    // A last report can still arrive just after the player paused.
-    if (!paused) {
-      activity = data.activity || "Running";
-      task = data.task;
-    }
+    // A last report can still arrive just after the player paused or stopped.
+    if (!paused && !stopping) activity = data.activity || "Running";
+    busy = data.task !== "idle";
     renderStatus();
     renderStats(data);
+    shopChanged(data);
   } else if (type === "pins") {
     pins = data;
     // Drawing the list again would cancel a drag. The next pins update it anyway.
@@ -1106,6 +1213,8 @@ async function load() {
     renderGoals();
     renderCrates();
     showDiscord();
+    $("server-link").value = config.private_server;
+    readServer();
     renderStats({ upgrades_bought: 0, crates_bought: 0 });
     const { history, warning } = await invoke("get_history");
     historyChanged(history);
@@ -1113,6 +1222,7 @@ async function load() {
   } catch (reason) {
     activity = "Settings could not be read";
     renderStats({});
+    setValue("biomes-visited", null);
     showError({
       text: `${reason}. Fix the file, or delete it to begin with new settings. It was not changed.`,
       button: "Try again",
@@ -1146,6 +1256,7 @@ window.addEventListener("focus", async () => {
     if (!running && !$("run").disabled) start();
   });
   await listen("language-pack", (event) => languagePackChanged(event.payload));
+  await listen("stopping", stoppingNow);
   await listen("finished", (event) => finished(event.payload.error));
   await load();
 })();

@@ -2,7 +2,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use rust_mayhem::bot::{self, Event, Level};
+use rust_mayhem::bot::{self, Event, Level, Task};
 use rust_mayhem::config::{Config, ROBUX_CRATES};
 use rust_mayhem::discord::{self, Discord};
 use rust_mayhem::history::{Clock, History};
@@ -12,15 +12,16 @@ use rust_mayhem::language_pack::{self, Progress};
 use rust_mayhem::ocr::Ocr;
 use rust_mayhem::pictures;
 use rust_mayhem::route;
+use rust_mayhem::server::PrivateServer;
 use rust_mayhem::update::{self, News, Release, Version};
-use rust_mayhem::window::{self, GameWindow};
+use rust_mayhem::window::{self, GameWindow, WindowIcon};
 use serde::Serialize;
 use std::fmt::Display;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{
@@ -56,6 +57,11 @@ struct App {
     /// `None` until an installation was started.
     language_pack: Mutex<Option<LanguagePack>>,
     update: Mutex<Update>,
+    /// What the icon in the taskbar shows.
+    mood: Mutex<Option<Mood>>,
+    /// The handle of the main window. Asking for it later would wait for the window's thread,
+    /// which may itself be waiting for the macro.
+    window: OnceLock<usize>,
     /// Where this program is. An update replaces that file.
     program: PathBuf,
 }
@@ -119,6 +125,44 @@ enum LanguagePack {
     Failed {
         reason: String,
     },
+}
+
+/// What the macro is up to, as the color of the app's icon.
+#[derive(Clone, Copy, PartialEq)]
+enum Mood {
+    /// Gray: not running, or paused.
+    Stopped,
+    /// White: running, but only waiting or jumping.
+    Waiting,
+    /// Lavender: buying something. The file in the Explorer has this one too.
+    Busy,
+}
+
+impl Mood {
+    /// `None` if Windows cannot load the icon. The window then keeps the one it has.
+    fn icon(self) -> Option<&'static WindowIcon> {
+        static ICONS: [OnceLock<Option<WindowIcon>>; 3] = [const { OnceLock::new() }; 3];
+        let file: &[u8] = match self {
+            Self::Stopped => include_bytes!("../icons/icon-stopped.ico"),
+            Self::Waiting => include_bytes!("../icons/icon-waiting.ico"),
+            Self::Busy => include_bytes!("../icons/icon.ico"),
+        };
+        let icon = ICONS[self as usize].get_or_init(|| WindowIcon::load(file).ok());
+        icon.as_ref()
+    }
+}
+
+/// Changes the icon of the window and in the taskbar.
+fn show_mood(handle: &AppHandle, mood: Mood) {
+    let app = handle.state::<App>();
+    let mut shown = lock(&app.mood);
+    if *shown == Some(mood) {
+        return;
+    }
+    *shown = Some(mood);
+    if let (Some(&hwnd), Some(icon)) = (app.window.get(), mood.icon()) {
+        icon.show(hwnd as *mut _);
+    }
 }
 
 struct Run {
@@ -459,6 +503,16 @@ fn test_screenshot(app: State<App>) -> Result<String, String> {
     discord::test_screenshot(&app.config()?.discord).map_err(readable)
 }
 
+/// Opens the saved private server in Roblox, so that the player can try the link.
+#[tauri::command(async)]
+fn open_private_server(app: State<App>) -> Result<(), String> {
+    if lock(&app.run).is_some() {
+        return Err("the macro is still running".into());
+    }
+    let server = PrivateServer::from_link(&app.config()?.private_server).map_err(readable)?;
+    server.open().map_err(readable)
+}
+
 #[tauri::command]
 fn start(handle: AppHandle, app: State<App>) -> Result<(), String> {
     let config = app.config()?;
@@ -468,10 +522,14 @@ fn start(handle: AppHandle, app: State<App>) -> Result<(), String> {
         return Err("the macro is already running".into());
     }
     let _ = handle.emit("started", ());
+    show_mood(&handle, Mood::Waiting);
     if config.overlay {
         show_overlay(&handle, true);
     }
-    let stop = Stop::listen();
+    let stop = Stop::listen_with({
+        let handle = handle.clone();
+        move || show_stopping(&handle)
+    });
     let thread = thread::spawn({
         let stop = stop.clone();
         move || run_bot(&handle, &config, stop)
@@ -481,10 +539,17 @@ fn start(handle: AppHandle, app: State<App>) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn stop(app: State<App>) {
+fn stop(handle: AppHandle, app: State<App>) {
     if let Some(run) = &*lock(&app.run) {
         run.stop.set();
+        show_stopping(&handle);
     }
+}
+
+/// Says so right away, because the run first finishes what it is in the middle of.
+fn show_stopping(handle: &AppHandle) {
+    show_mood(handle, Mood::Stopped);
+    let _ = handle.emit("stopping", ());
 }
 
 /// Pauses the current run, or continues it. Does nothing without one.
@@ -494,6 +559,14 @@ fn pause(handle: AppHandle, app: State<App>) {
         Some(run) if !run.stop.is_set() => run.stop.toggle_pause(),
         _ => return,
     };
+    // After continuing, the next report says whether there is something to do.
+    show_mood(
+        &handle,
+        match paused {
+            true => Mood::Stopped,
+            false => Mood::Waiting,
+        },
+    );
     let _ = handle.emit("paused", paused);
 }
 
@@ -585,6 +658,15 @@ fn run_bot(handle: &AppHandle, config: &Config, stop: Stop) {
         }
     };
     let emit = |event: Event| {
+        // A last report can still arrive just after the player paused or stopped.
+        let halted = stop.is_paused() || stop.is_set();
+        if let (Event::Stats(stats), false) = (&event, halted) {
+            let mood = match stats.task {
+                Task::Idle => Mood::Waiting,
+                Task::Crates | Task::Upgrades => Mood::Busy,
+            };
+            show_mood(handle, mood);
+        }
         // Every few seconds, because the player may open something else that stays on top.
         if let (Event::Stats(_), Some(hwnd)) = (&event, &overlay) {
             window::keep_on_top(*hwnd as *mut _);
@@ -619,6 +701,7 @@ fn run_bot(handle: &AppHandle, config: &Config, stop: Stop) {
     };
     stop.set(); // Also ends the F3 listener.
     record(None);
+    show_mood(handle, Mood::Stopped);
     *lock(&app.run) = None;
     let lingers = match error {
         Some(_) => OVERLAY_LINGERS_ON_PROBLEM,
@@ -682,6 +765,7 @@ fn main() {
             scan_pins,
             test_discord,
             test_screenshot,
+            open_private_server,
             install_language_pack,
             get_update,
             install_update,
@@ -693,6 +777,10 @@ fn main() {
         ])
         .setup(|app| {
             pictures::delete_old();
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = app.state::<App>().window.set(window.hwnd()?.0 as usize);
+            }
+            show_mood(app.handle(), Mood::Stopped);
             // Clicks go through the overlay to the game, including those of the macro.
             if let Some(overlay) = app.get_webview_window("overlay") {
                 overlay.set_ignore_cursor_events(true)?;

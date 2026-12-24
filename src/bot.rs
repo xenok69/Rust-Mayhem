@@ -12,6 +12,7 @@ use crate::pictures;
 use crate::plan::{self, Choice, Tour};
 use crate::route::Route;
 use crate::screen::{self, Button, Screen};
+use crate::server::PrivateServer;
 use crate::tree::{self, NodeState};
 use crate::watch::{self, Claims, Picture};
 use crate::window::GameWindow;
@@ -32,7 +33,7 @@ pub enum Level {
     Error,
 }
 
-/// What the macro is busy with. The town in the app lights up in a color for each.
+/// What the macro is busy with. The status on Discord has a color for each.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Task {
@@ -206,8 +207,122 @@ fn show_pins(input: &mut Input, ocr: &Ocr, mut frame: Frame) -> Result<Frame> {
     Ok(frame)
 }
 
-/// Runs until `stop` is set (returns `Ok`) or something unexpected happens (`Err`).
+/// How long Roblox may take to open and load the game. It may have to update itself first.
+const OPENING_TAKES: Duration = Duration::from_secs(300);
+/// Roblox may close this many times within the window. After that, something is wrong with it.
+const MAX_OPENINGS: usize = 5;
+const OPENING_WINDOW: Duration = Duration::from_secs(3600);
+
+/// What outlives the Roblox window, if that has to be opened again during a run.
+#[derive(Default)]
+struct Kept {
+    stats: Stats,
+    /// Crates whose alert was sent, and when the shop restocks and may sell them anew.
+    in_stock_until: HashMap<String, Instant>,
+}
+
+/// Runs until `stop` is set (returns `Ok`) or something unexpected happens (`Err`). Opens the
+/// player's private server, if there is one, whenever Roblox is not open.
 pub fn run(config: &Config, stop: Stop, emit: &(dyn Fn(Event) + Sync)) -> Result<()> {
+    let mut kept = Kept::default();
+    let mut openings: Vec<Instant> = Vec::new();
+    loop {
+        let window = match GameWindow::find() {
+            Ok(window) => window,
+            Err(error) if config.private_server.is_empty() => return Err(error),
+            Err(_) => {
+                openings.retain(|time| time.elapsed() < OPENING_WINDOW);
+                if openings.len() >= MAX_OPENINGS {
+                    bail!("Roblox closed {MAX_OPENINGS} times within an hour");
+                }
+                openings.push(Instant::now());
+                match open_private_server(config, &stop, &mut kept.stats, emit) {
+                    // Stopping while Roblox loads is not a failure.
+                    Err(_) if stop.is_set() => return Ok(()),
+                    result => result?,
+                }
+            }
+        };
+        let result = run_in(window, config, &mut kept, stop.clone(), emit);
+        if result.is_ok() || window.is_open() {
+            return result;
+        }
+        if config.private_server.is_empty() {
+            bail!("Roblox was closed");
+        }
+        emit(Event::Log {
+            level: Level::Warning,
+            text: "Roblox was closed".into(),
+        });
+    }
+}
+
+/// Opens Roblox and waits until the main view of the game shows.
+fn open_private_server(
+    config: &Config,
+    stop: &Stop,
+    stats: &mut Stats,
+    emit: &dyn Fn(Event),
+) -> Result<GameWindow> {
+    let mut doing = |activity: &str| {
+        stats.task = Task::Idle;
+        stats.activity = activity.into();
+        stats.next_crate_visit = None;
+        emit(Event::Stats(stats.clone()));
+    };
+    let server = PrivateServer::from_link(&config.private_server)?;
+    doing("Opening your private server");
+    emit(Event::Log {
+        level: Level::Info,
+        text: "Opening Roblox in your private server".into(),
+    });
+    server.open()?;
+
+    let end = Instant::now() + OPENING_TAKES;
+    let mut loading = false;
+    let mut known = 0;
+    // The screen has to be there for a moment, not just between two animations.
+    while known < 4 {
+        sleep(Duration::from_millis(500));
+        if stop.is_set() {
+            bail!("stopped by hotkey");
+        }
+        if Instant::now() > end {
+            bail!("the game did not load within five minutes of opening your private server");
+        }
+        // Looked up every time, because Roblox may replace its window while it starts.
+        let Ok(window) = GameWindow::find() else {
+            known = 0;
+            continue;
+        };
+        if !loading {
+            loading = true;
+            doing("Waiting for the game to load");
+        }
+        known = match window.capture().map(|frame| screen::detect(&frame)) {
+            Ok(Screen::World) => known + 1,
+            _ => 0,
+        };
+    }
+    let window = GameWindow::find()?;
+    if !stop.is_paused() {
+        let _ = window.focus();
+    }
+    emit(Event::Log {
+        level: Level::Success,
+        text: "The game is loaded".into(),
+    });
+    Ok(window)
+}
+
+/// Runs for as long as this Roblox window is open.
+fn run_in(
+    window: GameWindow,
+    config: &Config,
+    kept: &mut Kept,
+    stop: Stop,
+    emit: &(dyn Fn(Event) + Sync),
+) -> Result<()> {
     /// Ends the watcher however the macro ends, even by a crash.
     struct Done<'a>(&'a AtomicBool);
     impl Drop for Done<'_> {
@@ -216,13 +331,12 @@ pub fn run(config: &Config, stop: Stop, emit: &(dyn Fn(Event) + Sync)) -> Result
         }
     }
 
-    let window = GameWindow::find()?;
     let claims = Claims::default();
     let done = AtomicBool::new(false);
     thread::scope(|scope| {
         let _done = Done(&done);
         scope.spawn(|| watch::run(window, &claims, &done, emit));
-        play(config, &window, &claims, stop, emit)
+        play(config, &window, &claims, kept, stop, emit)
     })
 }
 
@@ -230,6 +344,7 @@ fn play(
     config: &Config,
     window: &GameWindow,
     claims: &Claims,
+    kept: &mut Kept,
     stop: Stop,
     emit: &dyn Fn(Event),
 ) -> Result<()> {
@@ -239,7 +354,7 @@ fn play(
         input: Input::new(window, stop.clone()),
         claims,
         emit,
-        stats: Stats::default(),
+        kept,
         next_crates: None,
         crate_route: None,
         missed_loops: 0,
@@ -249,7 +364,6 @@ fn play(
         unknown_since: None,
         failures: Vec::new(),
         visit_bought: 0,
-        in_stock_until: HashMap::new(),
     };
     bot.prepare()?;
     if let Err(error) = idle::watch_mouse() {
@@ -296,7 +410,7 @@ struct Bot<'a> {
     input: Input<'a>,
     claims: &'a Claims,
     emit: &'a dyn Fn(Event),
-    stats: Stats,
+    kept: &'a mut Kept,
     /// When to visit the crate shop next. `None` means never.
     next_crates: Option<Instant>,
     crate_route: Option<Route>,
@@ -314,8 +428,6 @@ struct Bot<'a> {
     /// Crates bought in this visit. Kept when the visit is interrupted, so that the
     /// limit per visit still holds when it starts again.
     visit_bought: u32,
-    /// Crates whose alert was sent, and when the shop restocks and may sell them anew.
-    in_stock_until: HashMap<String, Instant>,
 }
 
 impl Bot<'_> {
@@ -344,13 +456,13 @@ impl Bot<'_> {
     }
 
     fn doing(&mut self, task: Task, activity: &str) {
-        self.stats.language_pack_missing = self.ocr.is_none();
-        self.stats.task = task;
-        self.stats.activity = activity.into();
-        self.stats.next_crate_visit = self
+        self.kept.stats.language_pack_missing = self.ocr.is_none();
+        self.kept.stats.task = task;
+        self.kept.stats.activity = activity.into();
+        self.kept.stats.next_crate_visit = self
             .next_crates
             .map(|t| t.saturating_duration_since(Instant::now()).as_secs_f64());
-        (self.emit)(Event::Stats(self.stats.clone()));
+        (self.emit)(Event::Stats(self.kept.stats.clone()));
     }
 
     fn look(&self) -> Result<(Frame, Screen)> {
@@ -483,7 +595,7 @@ impl Bot<'_> {
     /// Gets ready for another try after something went wrong. Whatever was going on is still
     /// due, so the next turn starts it again. Fails only if trying again makes no sense.
     fn recover(&mut self, mut error: anyhow::Error) -> Result<()> {
-        if self.is_halted() || error.is::<LostFocus>() {
+        if self.is_halted() || error.is::<LostFocus>() || !self.input.window.is_open() {
             return Err(error);
         }
         self.input.release_keys();
@@ -592,8 +704,8 @@ impl Bot<'_> {
             );
         }
         let (money, gems) = hud::wallet(&self.ocr()?, frame)?;
-        self.stats.money = money.or(self.stats.money);
-        self.stats.gems = gems.or(self.stats.gems);
+        self.kept.stats.money = money.or(self.kept.stats.money);
+        self.kept.stats.gems = gems.or(self.kept.stats.gems);
 
         let mut activity = "Waiting".to_string();
         if self.config.upgrades_enabled {
@@ -674,7 +786,7 @@ impl Bot<'_> {
             bought = pins.len() + 1 == pins_before && pins.iter().all(|p| p.name != pin.name);
         }
         if bought {
-            self.stats.upgrades_bought += 1;
+            self.kept.stats.upgrades_bought += 1;
             self.log(Level::Success, format!("Bought {}", pin.name));
             (self.emit)(Event::UpgradeBought {
                 name: pin.name.clone(),
@@ -822,7 +934,7 @@ impl Bot<'_> {
         let mut restock = None;
         let mut opening = Vec::new();
         let (mut claimed, mut claim_clicks) = (0, 0);
-        let mut bought_before = self.stats.crates_bought;
+        let mut bought_before = self.kept.stats.crates_bought;
         let mut tour = Tour::default();
         // Slots with a crate in them, whether it is for sale or already bought.
         let mut filled = BTreeSet::new();
@@ -841,7 +953,7 @@ impl Bot<'_> {
                         // The page itself may not have been readable a second time.
                         offer.page = Some((number, total));
                         restock = offer.restock_seconds.or(restock);
-                        self.stats.gems = offer.gems.or(self.stats.gems);
+                        self.kept.stats.gems = offer.gems.or(self.kept.stats.gems);
                         (self.emit)(Event::CrateSeen(offer.clone()));
                         self.tell_in_stock(&offer);
                         let (seconds_left, left) = self.buy_crates(offer)?;
@@ -868,7 +980,7 @@ impl Bot<'_> {
                             Level::Success,
                             format!("Claimed the worker from {name} in slot {number}"),
                         );
-                        let bought = self.stats.crates_bought - bought_before;
+                        let bought = self.kept.stats.crates_bought - bought_before;
                         let reentered = self.reenter_shop(bought.max(first.into()));
                         // Only now, because the worker may still show while it tries.
                         self.claims.finish();
@@ -877,7 +989,7 @@ impl Bot<'_> {
                             self.log(Level::Warning, "Could not re-enter the crate shop");
                             return Ok(());
                         }
-                        bought_before = self.stats.crates_bought;
+                        bought_before = self.kept.stats.crates_bought;
                         tour.shop_reopened();
                         // The slot may offer something new now, so look at it again.
                         continue;
@@ -920,7 +1032,7 @@ impl Bot<'_> {
         let wait = plan::next_visit(restock.unwrap_or(DEFAULT_RESTOCK), &opening) as u64;
         self.next_crates = Some(Instant::now() + Duration::from_secs(wait));
         let now = SystemTime::now().duration_since(UNIX_EPOCH);
-        self.stats.stock = Some(Stock {
+        self.kept.stats.stock = Some(Stock {
             crates: stock.into_values().collect(),
             incomplete: incomplete || unread,
             checked: now.map_or(0, |time| time.as_secs()),
@@ -1102,13 +1214,13 @@ impl Bot<'_> {
             return;
         }
         let now = Instant::now();
-        let told = self.in_stock_until.get(&offer.name);
+        let told = self.kept.in_stock_until.get(&offer.name);
         if told.is_some_and(|until| now < *until) {
             return;
         }
         let restock = offer.restock_seconds.unwrap_or(DEFAULT_RESTOCK);
         let until = now + Duration::from_secs(restock.into());
-        self.in_stock_until.insert(offer.name.clone(), until);
+        self.kept.in_stock_until.insert(offer.name.clone(), until);
         self.log(Level::Info, format!("{} is in stock", offer.name));
         (self.emit)(Event::CrateInStock {
             name: offer.name.clone(),
@@ -1141,7 +1253,7 @@ impl Bot<'_> {
                 );
                 return Ok((None, Some(offer)));
             }
-            self.stats.crates_bought += 1;
+            self.kept.stats.crates_bought += 1;
             self.log(Level::Success, format!("Bought {}", offer.name));
             let rule = self.config.crates.iter().find(|c| c.name == offer.name);
             let alert = rule.map_or(Alert::Off, |rule| rule.bought);
@@ -1152,13 +1264,13 @@ impl Bot<'_> {
             });
             match after {
                 CratePage::Offer(new) => {
-                    self.stats.gems = new.gems.or(self.stats.gems);
+                    self.kept.stats.gems = new.gems.or(self.kept.stats.gems);
                     self.doing(Task::Crates, "Checking crates");
                     offer = new;
                 }
                 CratePage::Opening { seconds_left, .. } => {
-                    self.stats.gems =
-                        hud::shop_gems(&self.ocr()?, &self.look_at_shop()?)?.or(self.stats.gems);
+                    self.kept.stats.gems = hud::shop_gems(&self.ocr()?, &self.look_at_shop()?)?
+                        .or(self.kept.stats.gems);
                     self.doing(Task::Crates, "Checking crates");
                     return Ok((seconds_left, None));
                 }

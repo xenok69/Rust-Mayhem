@@ -140,6 +140,11 @@ pub struct Stop {
 impl Stop {
     /// Starts listening for F3.
     pub fn listen() -> Self {
+        Self::listen_with(|| {})
+    }
+
+    /// The same, and reports F3 at once. The run itself takes a moment to end.
+    pub fn listen_with(pressed: impl FnOnce() + Send + 'static) -> Self {
         let stop = Self {
             stopped: Arc::default(),
             paused: Arc::default(),
@@ -149,6 +154,7 @@ impl Stop {
             while !flag.is_set() {
                 if is_down(VK_F3) {
                     flag.set();
+                    return pressed();
                 }
                 thread::sleep(Duration::from_millis(5));
             }
@@ -338,6 +344,9 @@ impl<'a> Input<'a> {
         // The screen has to be back for a moment, not just between two animations.
         while known < 4 {
             self.check_player()?;
+            if !self.window.is_open() {
+                bail!("Roblox was closed");
+            }
             if Instant::now() > end {
                 bail!("the game did not come back within three minutes");
             }

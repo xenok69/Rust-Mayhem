@@ -19,8 +19,8 @@ if (location.hostname === "127.0.0.1" && !window.__TAURI__) {
     { name: "Mutation Chance II", header: [1, 4], requirements: [need("Money", 9.22e6, 80e6), { name: "Amorphalus", ready: false, amount: null }, need("Glowshroom", 1372, 2500), need("Peace", 3, 1)] },
     { name: "<img src=x onerror=alert(1)>", header: null, requirements: [{ name: "<b>Borealis</b>", ready: false, amount: null }] },
   ];
-  const offer = (name, price, open_seconds) => ({ name, price, open_seconds, buyable: true, page: [1, 4], restock_seconds: 526, gems: 152740 });
-  const offers = [offer("Common Crate", 250, 30), offer("Uncommon Crate", 750, 300), offer("Mythical Crate", 1.2e6, 86400), offer("Nebula Crate", null, null)];
+  const offer = (name, price, open_seconds, slot) => ({ name, price, open_seconds, buyable: true, page: [slot, 6], restock_seconds: 526, gems: 152740 });
+  const offers = [offer("Common Crate", 250, 30, 1), offer("Common Crate", 250, 30, 2), offer("Uncommon Crate", 750, 300, 3), offer("Mythical Crate", 1.2e6, 86400, 4), offer("Nebula Crate", null, null, 5)];
   const crates = ["Exclusive", "Pandora's", "Mythical", "Legendary", "Epic", "Rare", "Uncommon", "Common"].map((name) => `${name} Crate`);
 
   const empty = state === "empty";
@@ -33,6 +33,7 @@ if (location.hostname === "127.0.0.1" && !window.__TAURI__) {
     max_crates_per_visit: 5,
     crate_route: "crates",
     overlay: true,
+    private_server: empty ? "" : "https://www.roblox.com/share?code=not-a-real-one&type=Server",
     discord: {
       enabled: !empty,
       webhook: empty ? "" : "https://discord.com/api/webhooks/123456789012345678/not-a-real-one",
@@ -133,6 +134,10 @@ if (location.hostname === "127.0.0.1" && !window.__TAURI__) {
       if (state !== "idle") throw "Roblox is not running";
       return "Sent, with a ping for you.";
     },
+    async open_private_server() {
+      await new Promise((done) => setTimeout(done, 300));
+      if (state === "error") throw "Roblox is not installed";
+    },
     start() {
       running = true;
       send("started");
@@ -161,16 +166,20 @@ if (location.hostname === "127.0.0.1" && !window.__TAURI__) {
         current.crates = [tally("Uncommon Crate", 2, time)];
         current.biomes = [tally("Overworld", 3, time - 300), tally("Void", 1, time - 900), tally("<b>Glitch</b>", 1, time - 1500)];
       });
-      bot("stats", { task, activity, money: 9.22e6, gems: 152740, crates_bought: 2, upgrades_bought: 1, next_crate_visit: 526 });
+      const stock = { crates: offers.map(({ name, price }) => ({ name, price })), incomplete: false, checked: time };
+      bot("stats", { task, activity, stock, money: 9.22e6, gems: 152740, crates_bought: 2, upgrades_bought: 1, next_crate_visit: 526 });
     },
     pause() {
       paused = !paused;
       send("paused", paused);
     },
+    // Takes a while, like the real one.
     stop(error = null) {
       running = paused = false;
-      setTimeout(() => send("overlay", false), 2000);
-      setTimeout(() => send("finished", { error: typeof error === "string" ? error : null }), 50);
+      const crashed = typeof error === "string";
+      if (!crashed) send("stopping");
+      setTimeout(() => send("overlay", false), 3000);
+      setTimeout(() => send("finished", { error: crashed ? error : null }), crashed ? 50 : 1000);
     },
   };
 

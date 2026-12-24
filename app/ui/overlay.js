@@ -10,6 +10,7 @@ const calm = matchMedia("(prefers-reduced-motion: reduce)");
 
 let nextVisit = null; // time of the next crate visit in milliseconds
 let paused = false;
+let stopping = false;
 let hintTimer = null;
 
 function show(activity, state = "") {
@@ -69,23 +70,31 @@ listen("overlay", ({ payload: open }) => {
 
 listen("started", () => {
   nextVisit = null;
-  paused = false;
-  show("Starting");
+  paused = stopping = false;
+  show("Starting", "waiting");
   renderCountdown();
   showHint(0);
 });
 
 listen("bot", ({ payload: { type, data } }) => {
   if (type !== "stats") return;
-  nextVisit = data.next_crate_visit == null ? null : Date.now() + data.next_crate_visit * 1000;
-  // A last report can still arrive just after the player paused.
-  if (!paused) show(data.activity || "Running", data.language_pack_missing ? "limited" : "");
+  nextVisit = stopping || data.next_crate_visit == null ? null : Date.now() + data.next_crate_visit * 1000;
+  // A last report can still arrive just after the player paused or stopped.
+  if (!paused && !stopping) show(data.activity || "Running", data.language_pack_missing ? "limited" : data.task === "idle" ? "waiting" : "");
   renderCountdown();
 });
 
 listen("paused", ({ payload }) => {
   paused = payload;
-  show(paused ? "Paused, F2 to continue" : "Continuing", paused ? "paused" : "");
+  show(paused ? "Paused, F2 to continue" : "Continuing", paused ? "paused" : "waiting");
+});
+
+listen("stopping", () => {
+  stopping = true;
+  nextVisit = null;
+  show("Stopping", "stopped");
+  renderCountdown();
+  closeHint();
 });
 
 listen("finished", ({ payload: { error } }) => {

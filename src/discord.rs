@@ -23,7 +23,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use ureq::Agent;
 use ureq::http::{Request, Response};
 
-// The same colors as the lights of the town in the app: lights-idle.svg and so on.
+// The status is orange while the macro waits, red at the crates and green for upgrades.
 const STATUS_ORANGE: u32 = 0xFFA63D;
 const CRATES_RED: u32 = 0xFF4D4D;
 const UPGRADES_GREEN: u32 = 0x5FE36F;

@@ -15,6 +15,7 @@ pub mod pictures;
 pub mod plan;
 pub mod route;
 pub mod screen;
+pub mod server;
 pub mod tree;
 pub mod update;
 pub mod watch;

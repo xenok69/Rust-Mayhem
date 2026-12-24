@@ -33,7 +33,7 @@ pub enum Level {
     Error,
 }
 
-/// What the macro is busy with. The status on Discord has a color for each.
+/// What the macro is busy with. The app's icon and the status on Discord show it as a color.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Task {

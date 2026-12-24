@@ -23,11 +23,13 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use ureq::Agent;
 use ureq::http::{Request, Response};
 
-// The status is orange while the macro waits, red at the crates and green for upgrades.
-const STATUS_ORANGE: u32 = 0xFFA63D;
-const CRATES_RED: u32 = 0xFF4D4D;
-const UPGRADES_GREEN: u32 = 0x5FE36F;
-const PURPLE: u32 = 0xA06BFF;
+// The colors of the app. Lavender is for everything that the macro got or is busy with. The
+// status is white while it waits and gray once it stopped, like the app's icon.
+const LAVENDER: u32 = 0xBCBBFF;
+const WHITE: u32 = 0xF2F2F2;
+const GRAY: u32 = 0x969696;
+/// Problems
+const CORAL: u32 = 0xFF9A8A;
 
 /// The app's icon. Discord cannot show .ico files.
 static ICON: LazyLock<Vec<u8>> = LazyLock::new(|| {
@@ -234,14 +236,14 @@ fn message_for(config: &DiscordConfig, event: &Event) -> Option<Message> {
         Event::Log {
             level: Level::Warning | Level::Error,
             text,
-        } if config.problems => Some(Message::new(STATUS_ORANGE, "Something went wrong", text)),
+        } if config.problems => Some(Message::new(CORAL, "Something went wrong", text)),
         // An alert is sent even if the messages about everything else are switched off.
         Event::UpgradeBought {
             name,
             alert,
             picture,
         } if config.upgrades || *alert != Alert::Off => {
-            let message = Message::new(UPGRADES_GREEN, "Upgrade bought", name);
+            let message = Message::new(LAVENDER, "Upgrade bought", name);
             Some(message.with_alert(config, *alert, picture))
         }
         Event::CrateBought {
@@ -249,7 +251,7 @@ fn message_for(config: &DiscordConfig, event: &Event) -> Option<Message> {
             alert,
             picture,
         } if config.crates || *alert != Alert::Off => {
-            let message = Message::new(CRATES_RED, "Crate bought", crate_label(name));
+            let message = Message::new(LAVENDER, "Crate bought", crate_label(name));
             Some(message.with_alert(config, *alert, picture))
         }
         Event::CrateInStock {
@@ -260,7 +262,7 @@ fn message_for(config: &DiscordConfig, event: &Event) -> Option<Message> {
         } if *alert != Alert::Off => {
             let price = price.map_or(String::new(), |p| format!(" for {} gems", short_number(p)));
             let text = format!("{}{price}", crate_label(name));
-            let message = Message::new(CRATES_RED, format!("{name} is in stock"), text);
+            let message = Message::new(LAVENDER, format!("{name} is in stock"), text);
             Some(message.with_alert(config, *alert, picture))
         }
         Event::Unboxed {
@@ -275,11 +277,11 @@ fn message_for(config: &DiscordConfig, event: &Event) -> Option<Message> {
                         text = format!("{tier}, {text}");
                     }
                     let text = format!("{text}\nFrom {crate_name}");
-                    Message::new(CRATES_RED, format!("Unboxed {}", worker.name), text)
+                    Message::new(LAVENDER, format!("Unboxed {}", worker.name), text)
                 }
                 None => {
                     let text = format!("From {crate_name}. The screen did not show which one.");
-                    Message::new(CRATES_RED, "Unboxed a worker", text)
+                    Message::new(LAVENDER, "Unboxed a worker", text)
                 }
             };
             message.picture = picture.clone();
@@ -304,7 +306,7 @@ fn message_for(config: &DiscordConfig, event: &Event) -> Option<Message> {
                 picture: picture.clone(),
                 ping_user: user_id(config).filter(|_| reaches(config.ping_me_from, PING_ME_LEAST)),
                 ping_everyone: reaches(config.ping_everyone_from, PING_EVERYONE_LEAST),
-                ..Message::new(PURPLE, title, text)
+                ..Message::new(LAVENDER, title, text)
             })
         }
         _ => None,
@@ -496,7 +498,7 @@ fn form(payload: &Value, picture: Option<&Picture>) -> Result<(String, Vec<u8>)>
 
 /// Sends one message right now, to see whether the settings work. Returns how it went.
 pub fn test(config: &DiscordConfig) -> Result<String> {
-    let message = Message::new(STATUS_ORANGE, "Test message", "The connection works.");
+    let message = Message::new(LAVENDER, "Test message", "The connection works.");
     send_test(config, message)
 }
 
@@ -701,7 +703,7 @@ impl Courier {
         if self.config.live_status {
             self.boards[Topic::Status as usize].loud = self.config.starts;
         } else if self.config.starts {
-            self.send(&Message::new(STATUS_ORANGE, "Macro started", ""));
+            self.send(&Message::new(WHITE, "Macro started", ""));
         }
         loop {
             match jobs.recv_timeout(Duration::from_secs(1)) {
@@ -918,7 +920,7 @@ fn crates(stats: &Stats, bought: &VecDeque<String>, visit: Option<u64>) -> (Stri
     }
     let bought = bought_list(bought);
     let shown = format!("{text}\n{bought}");
-    let mut message = Message::new(CRATES_RED, "Crates", text);
+    let mut message = Message::new(LAVENDER, "Crates", text);
     message.fields = vec![
         ("Bought in this run", stats.crates_bought.to_string()),
         ("Latest", bought),
@@ -929,7 +931,7 @@ fn crates(stats: &Stats, bought: &VecDeque<String>, visit: Option<u64>) -> (Stri
 /// The same for upgrades.
 fn upgrades(stats: &Stats, bought: &VecDeque<String>) -> (String, Message) {
     let text = bought_list(bought);
-    let mut message = Message::new(UPGRADES_GREEN, "Upgrades", text.clone());
+    let mut message = Message::new(LAVENDER, "Upgrades", text.clone());
     message.fields = vec![("Bought in this run", stats.upgrades_bought.to_string())];
     (text, message)
 }
@@ -941,11 +943,10 @@ fn status(stats: &Stats, end: Option<&End>) -> (String, Message) {
         activity => activity,
     };
     let mut message = match end {
-        None => Message::new(STATUS_ORANGE, "Running", activity),
-        Some(End { error: None }) => Message::new(STATUS_ORANGE, "Stopped", ""),
-        Some(End { error: Some(error) }) => {
-            Message::new(STATUS_ORANGE, "Stopped by a problem", error)
-        }
+        None if stats.task == Task::Idle => Message::new(WHITE, "Running", activity),
+        None => Message::new(LAVENDER, "Running", activity),
+        Some(End { error: None }) => Message::new(GRAY, "Stopped", ""),
+        Some(End { error: Some(error) }) => Message::new(CORAL, "Stopped by a problem", error),
     };
     let amount = |value: Option<f64>| value.map_or("Unknown".into(), short_number);
     // Discord puts three fields in a row. An invisible third one makes it two rows of two.
@@ -1413,7 +1414,7 @@ mod tests {
         let bought = embed(3)["fields"][1]["value"].as_str().unwrap().to_string();
         assert!(bought.starts_with("🔵 Rare <t:"), "{bought}");
         let colors = [0, 1, 2, 5].map(|i| embed(i)["color"].clone());
-        assert_eq!(colors, [0xFF4D4D, 0x5FE36F, 0xFFA63D, 0xFFA63D]);
+        assert_eq!(colors, [LAVENDER, LAVENDER, WHITE, GRAY]);
         // Only the purchase makes a sound.
         assert_eq!(json_of(&requests[0].1)["flags"], 4096);
         assert_eq!(json_of(&requests[3].1)["flags"], Value::Null);
@@ -1446,6 +1447,25 @@ mod tests {
             json_of(&requests[0].1)["embeds"][0]["description"],
             "Roblox is not running"
         );
+    }
+
+    #[test]
+    fn the_status_has_the_color_of_the_app_icon() {
+        let color = |task: Task, end: Option<&End>| {
+            let stats = Stats {
+                task,
+                ..Stats::default()
+            };
+            status(&stats, end).1.color
+        };
+        assert_eq!(color(Task::Idle, None), WHITE);
+        assert_eq!(color(Task::Crates, None), LAVENDER);
+        assert_eq!(color(Task::Upgrades, None), LAVENDER);
+        let problem = End {
+            error: Some("Roblox is not running".into()),
+        };
+        assert_eq!(color(Task::Crates, Some(&End { error: None })), GRAY);
+        assert_eq!(color(Task::Idle, Some(&problem)), CORAL);
     }
 
     #[test]

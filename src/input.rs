@@ -193,6 +193,21 @@ impl fmt::Display for Interrupted {
 
 impl std::error::Error for Interrupted {}
 
+/// How long a loading screen or cutscene may take.
+const INTERRUPTION_TAKES: Duration = Duration::from_secs(180);
+
+/// A loading screen or cutscene did not end, although the game was visible all the time.
+#[derive(Debug)]
+pub struct NeverCameBack;
+
+impl fmt::Display for NeverCameBack {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("the game did not come back within three minutes")
+    }
+}
+
+impl std::error::Error for NeverCameBack {}
+
 /// The player is using another window, so the macro must keep its hands off.
 #[derive(Debug)]
 pub struct LostFocus;
@@ -336,19 +351,26 @@ impl<'a> Input<'a> {
     }
 
     /// Waits until a loading screen or cutscene is over. Roblox does not need to be in front.
+    /// Fails with `NeverCameBack` if it takes too long.
     pub fn wait_for_game(&mut self) -> Result<()> {
         self.release_keys();
         self.interrupted.set(None);
-        let end = Instant::now() + Duration::from_secs(180);
+        let end = Instant::now() + INTERRUPTION_TAKES;
         let mut known = 0;
+        let mut was_minimized = false;
         // The screen has to be back for a moment, not just between two animations.
         while known < 4 {
             self.check_player()?;
             if !self.window.is_open() {
                 bail!("Roblox was closed");
             }
+            // The game may well be back already, but nobody can see that then.
+            was_minimized |= self.window.is_minimized();
             if Instant::now() > end {
-                bail!("the game did not come back within three minutes");
+                if was_minimized {
+                    bail!("Roblox was minimized during a loading screen or cutscene");
+                }
+                bail!(NeverCameBack);
             }
             thread::sleep(Duration::from_millis(500));
             known = match self.window.capture().map(|frame| screen::detect(&frame)) {

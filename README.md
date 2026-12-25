@@ -22,7 +22,7 @@ It only looks at the Roblox window and uses the mouse and keyboard, like a playe
 - **Never spends Robux:** crates that cost Robux are locked in the list, and it checks for Robux buttons before it clicks to buy.
 - **Stats:** remembers the last 20 sessions: runtime, purchases, biomes, and the last 10 cutscenes. Click a number on the left of the app to see what is behind it.
 - **Discord:** sends purchases, the crates in stock, problems, and screenshots of unboxings and cutscenes. It can ping you for rare blocks.
-- **Private server:** opens Roblox in your private server if it is not open, or if it closes while the macro runs. Only if you add a link.
+- **Private server:** opens Roblox in your private server if it is not open, or if it closes while the macro runs. If the macro gets stuck, it closes Roblox and opens it again. Only if you add a link.
 
 ## Install
 
@@ -69,9 +69,9 @@ To get pinged for rare blocks, add your Discord user ID and a rarity: at least 1
 2. Paste it into the **Private server** tab of the app.
 3. Press **Open it now** to see if it works.
 
-If Roblox is not open when you press **Start**, or closes while the macro runs, the macro opens it in that server and goes on once the game has loaded. It does this up to five times an hour. To close Roblox yourself, stop the macro first.
+If Roblox is not open when you press **Start**, or closes while the macro runs, the macro opens it in that server and goes on once the game has loaded. If the macro gets stuck, for example because a menu it does not know stays open or a loading screen does not end within three minutes, it closes Roblox, opens it in that server again and starts over instead of stopping. It opens Roblox up to five times an hour, and stops after that. To close Roblox yourself, stop the macro first.
 
-The macro does not rejoin if you were disconnected but Roblox is still open. Without a link, it never opens Roblox.
+Switching to another window while the macro walks or clicks still stops it, and leaves Roblox open. Without a link, the macro never opens or closes Roblox, and stops when it gets stuck.
 
 ## If something does not work
 

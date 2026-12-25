@@ -7,7 +7,7 @@ use image::{Rgb, RgbImage};
 use std::ffi::c_void;
 use std::thread::sleep;
 use std::time::Duration;
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT, RECT, WAIT_OBJECT_0, WPARAM};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow};
 use windows::Win32::System::Threading::*;
@@ -193,6 +193,32 @@ impl GameWindow {
     /// False once Roblox was closed, also if it only hides next to the clock.
     pub fn is_open(&self) -> bool {
         unsafe { IsWindow(Some(self.hwnd)).as_bool() && IsWindowVisible(self.hwnd).as_bool() }
+    }
+
+    /// Closes Roblox and waits until it is really gone. It gets a moment to close by itself,
+    /// but it may hang, or only hide next to the clock.
+    pub fn close(&self) -> Result<()> {
+        const PATIENCE_MS: u32 = 5000;
+        unsafe {
+            let mut pid = 0;
+            if GetWindowThreadProcessId(self.hwnd, Some(&mut pid)) == 0 {
+                return Ok(()); // Already gone.
+            }
+            let process = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, false, pid)
+                .context("could not close Roblox")?;
+            // If this fails, the process is ended below.
+            let _ = PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+            let mut gone = WaitForSingleObject(process, PATIENCE_MS) == WAIT_OBJECT_0;
+            if !gone {
+                let _ = TerminateProcess(process, 0);
+                gone = WaitForSingleObject(process, PATIENCE_MS) == WAIT_OBJECT_0;
+            }
+            let _ = CloseHandle(process);
+            if !gone {
+                bail!("could not close Roblox");
+            }
+        }
+        Ok(())
     }
 
     /// A minimized window cannot be captured, but the game in it goes on.

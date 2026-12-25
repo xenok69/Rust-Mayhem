@@ -6,7 +6,7 @@ use crate::frame::Frame;
 use crate::frame::Point;
 use crate::hud::{self, CrateOffer, CratePage, Pin, PinsPanel};
 use crate::idle;
-use crate::input::{Input, Interrupted, Key, LostFocus, Stop};
+use crate::input::{Input, Interrupted, Key, LostFocus, NeverCameBack, Stop};
 use crate::ocr::Ocr;
 use crate::pictures;
 use crate::plan::{self, Choice, Tour};
@@ -209,9 +209,28 @@ fn show_pins(input: &mut Input, ocr: &Ocr, mut frame: Frame) -> Result<Frame> {
 
 /// How long Roblox may take to open and load the game. It may have to update itself first.
 const OPENING_TAKES: Duration = Duration::from_secs(300);
-/// Roblox may close this many times within the window. After that, something is wrong with it.
+/// How often to check whether the game has loaded.
+const CHECK_OPENING_EVERY: Duration = Duration::from_secs(5);
+/// Roblox is opened at most this many times within the window. After that, something is wrong
+/// that opening it again does not fix.
 const MAX_OPENINGS: usize = 5;
 const OPENING_WINDOW: Duration = Duration::from_secs(3600);
+
+/// When Roblox was opened recently.
+#[derive(Default)]
+struct Openings(Vec<Instant>);
+
+impl Openings {
+    fn may_open(&mut self, now: Instant) -> bool {
+        self.0
+            .retain(|time| now.saturating_duration_since(*time) < OPENING_WINDOW);
+        self.0.len() < MAX_OPENINGS
+    }
+
+    fn add(&mut self, now: Instant) {
+        self.0.push(now);
+    }
+}
 
 /// What outlives the Roblox window, if that has to be opened again during a run.
 #[derive(Default)]
@@ -221,55 +240,98 @@ struct Kept {
     in_stock_until: HashMap<String, Instant>,
 }
 
-/// Runs until `stop` is set (returns `Ok`) or something unexpected happens (`Err`). Opens the
-/// player's private server, if there is one, whenever Roblox is not open.
+/// How a run in one Roblox window ended, if not by something that has to stop the macro.
+enum Ending {
+    /// The player stopped it, or there is nothing left to do.
+    Done,
+    /// The macro cannot go on in this window, but a freshly opened game may fix that.
+    Stuck(anyhow::Error),
+}
+
+/// Runs until `stop` is set (returns `Ok`) or something unexpected happens (`Err`). With a
+/// link to the player's private server, it opens that whenever Roblox is not open, and also
+/// closes and opens Roblox again when it is stuck. Without one, it does neither.
 pub fn run(config: &Config, stop: Stop, emit: &(dyn Fn(Event) + Sync)) -> Result<()> {
+    let has_link = !config.private_server.is_empty();
+    let warn = |text: String| {
+        emit(Event::Log {
+            level: Level::Warning,
+            text,
+        });
+    };
     let mut kept = Kept::default();
-    let mut openings: Vec<Instant> = Vec::new();
+    let mut openings = Openings::default();
     loop {
         let window = match GameWindow::find() {
             Ok(window) => window,
-            Err(error) if config.private_server.is_empty() => return Err(error),
+            Err(error) if !has_link => return Err(error),
             Err(_) => {
-                openings.retain(|time| time.elapsed() < OPENING_WINDOW);
-                if openings.len() >= MAX_OPENINGS {
-                    bail!("Roblox closed {MAX_OPENINGS} times within an hour");
+                if !openings.may_open(Instant::now()) {
+                    bail!("Roblox had to be opened {MAX_OPENINGS} times within an hour");
                 }
-                openings.push(Instant::now());
+                openings.add(Instant::now());
                 match open_private_server(config, &stop, &mut kept.stats, emit) {
+                    Ok(Some(window)) => window,
                     // Stopping while Roblox loads is not a failure.
-                    Err(_) if stop.is_set() => return Ok(()),
-                    result => result?,
+                    _ if stop.is_set() => return Ok(()),
+                    Err(error) => return Err(error),
+                    Ok(None) => {
+                        let problem = "the game did not load within five minutes";
+                        if !openings.may_open(Instant::now()) {
+                            bail!(problem);
+                        }
+                        warn(format!("Opening Roblox again, because {problem}"));
+                        // It may not even have a window yet.
+                        if let Ok(window) = GameWindow::find() {
+                            window.close()?;
+                        }
+                        continue;
+                    }
                 }
             }
         };
-        let result = run_in(window, config, &mut kept, stop.clone(), emit);
-        if result.is_ok() || window.is_open() {
-            return result;
+        let error = match run_in(window, config, &mut kept, stop.clone(), emit) {
+            Ok(Ending::Done) => return Ok(()),
+            Err(error) if window.is_open() => return Err(error),
+            Ok(Ending::Stuck(error)) | Err(error) => error,
+        };
+        if !window.is_open() {
+            if !has_link {
+                bail!("Roblox was closed");
+            }
+            warn("Roblox was closed".into());
+            continue;
         }
-        if config.private_server.is_empty() {
-            bail!("Roblox was closed");
+        // Roblox stays open unless it is certain that it can be opened again.
+        if PrivateServer::from_link(&config.private_server).is_err()
+            || !openings.may_open(Instant::now())
+        {
+            return Err(error);
         }
-        emit(Event::Log {
-            level: Level::Warning,
-            text: "Roblox was closed".into(),
-        });
+        warn(format!(
+            "Closing Roblox and opening it again, because {error:#}"
+        ));
+        window.close()?;
     }
 }
 
-/// Opens Roblox and waits until the main view of the game shows.
+/// Opens Roblox and waits until the main view of the game shows. `None` if it never does.
 fn open_private_server(
     config: &Config,
     stop: &Stop,
     stats: &mut Stats,
     emit: &dyn Fn(Event),
-) -> Result<GameWindow> {
+) -> Result<Option<GameWindow>> {
     let mut doing = |activity: &str| {
         stats.task = Task::Idle;
         stats.activity = activity.into();
         stats.next_crate_visit = None;
         emit(Event::Stats(stats.clone()));
     };
+    // Closing Roblox takes a moment, in which the player may have stopped the macro.
+    if stop.is_set() {
+        bail!("stopped by hotkey");
+    }
     let server = PrivateServer::from_link(&config.private_server)?;
     doing("Opening your private server");
     emit(Event::Log {
@@ -278,17 +340,24 @@ fn open_private_server(
     });
     server.open()?;
 
-    let end = Instant::now() + OPENING_TAKES;
+    let mut end = Instant::now() + OPENING_TAKES;
     let mut loading = false;
     let mut known = 0;
-    // The screen has to be there for a moment, not just between two animations.
-    while known < 4 {
-        sleep(Duration::from_millis(500));
-        if stop.is_set() {
-            bail!("stopped by hotkey");
+    // Twice in a row, so that it is not just something that flashes by while loading.
+    while known < 2 {
+        let next_check = Instant::now() + CHECK_OPENING_EVERY;
+        while Instant::now() < next_check {
+            if stop.is_set() {
+                bail!("stopped by hotkey");
+            }
+            sleep(Duration::from_millis(50));
+        }
+        if stop.is_paused() {
+            // The player may be busy in Roblox, so do not close it on them.
+            end = Instant::now() + OPENING_TAKES;
         }
         if Instant::now() > end {
-            bail!("the game did not load within five minutes of opening your private server");
+            return Ok(None);
         }
         // Looked up every time, because Roblox may replace its window while it starts.
         let Ok(window) = GameWindow::find() else {
@@ -312,7 +381,7 @@ fn open_private_server(
         level: Level::Success,
         text: "The game is loaded".into(),
     });
-    Ok(window)
+    Ok(Some(window))
 }
 
 /// Runs for as long as this Roblox window is open.
@@ -322,7 +391,7 @@ fn run_in(
     kept: &mut Kept,
     stop: Stop,
     emit: &(dyn Fn(Event) + Sync),
-) -> Result<()> {
+) -> Result<Ending> {
     /// Ends the watcher however the macro ends, even by a crash.
     struct Done<'a>(&'a AtomicBool);
     impl Drop for Done<'_> {
@@ -347,7 +416,7 @@ fn play(
     kept: &mut Kept,
     stop: Stop,
     emit: &dyn Fn(Event),
-) -> Result<()> {
+) -> Result<Ending> {
     let mut bot = Bot {
         config: config.clone(),
         ocr: Ocr::new().ok(),
@@ -374,14 +443,18 @@ fn play(
     }
     match bot.run() {
         // Stopping interrupts whatever was happening, which is not a failure.
-        Err(_) if stop.is_set() => Ok(()),
+        Err(_) if stop.is_set() => Ok(Ending::Done),
         Err(error) => {
             if let Some(file) = bot.save_picture() {
                 bot.log(Level::Info, format!("Saved what was on screen to {file}"));
             }
-            Err(error)
+            // The player is doing something else, and Roblox is fine.
+            if error.is::<LostFocus>() {
+                return Err(error);
+            }
+            Ok(Ending::Stuck(error))
         }
-        ok => ok,
+        Ok(()) => Ok(Ending::Done),
     }
 }
 
@@ -563,6 +636,9 @@ impl Bot<'_> {
         }
         loop {
             if self.is_done() {
+                if self.missed_loops >= MISSED_LOOPS {
+                    bail!("the crate shop could not be reached and nothing else is left to do");
+                }
                 self.log(Level::Success, "There is nothing left to do");
                 return Ok(());
             }
@@ -591,10 +667,20 @@ impl Bot<'_> {
         self.input.stop.is_set() || self.input.is_paused()
     }
 
+    /// Whether waiting any longer is worse than opening Roblox again. Without a link that is
+    /// not possible, so then it keeps waiting.
+    fn is_frozen(&self, error: &anyhow::Error) -> bool {
+        error.is::<NeverCameBack>() && !self.config.private_server.is_empty()
+    }
+
     /// Gets ready for another try after something went wrong. Whatever was going on is still
     /// due, so the next turn starts it again. Fails only if trying again makes no sense.
     fn recover(&mut self, mut error: anyhow::Error) -> Result<()> {
-        if self.is_halted() || error.is::<LostFocus>() || !self.input.window.is_open() {
+        if self.is_halted()
+            || error.is::<LostFocus>()
+            || !self.input.window.is_open()
+            || self.is_frozen(&error)
+        {
             return Err(error);
         }
         self.input.release_keys();
@@ -617,7 +703,7 @@ impl Bot<'_> {
                 Err(timeout) => error = timeout,
             }
         }
-        if self.is_halted() {
+        if self.is_halted() || self.is_frozen(&error) {
             return Err(error);
         }
 
@@ -1283,5 +1369,26 @@ impl Bot<'_> {
             }
         }
         Ok((None, Some(offer)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opens_roblox_only_a_few_times_an_hour() {
+        let start = Instant::now();
+        let minute = Duration::from_secs(60);
+        let mut openings = Openings::default();
+        for n in 0..MAX_OPENINGS as u32 {
+            assert!(openings.may_open(start + minute * n));
+            openings.add(start + minute * n);
+        }
+        assert!(!openings.may_open(start + minute * 59));
+        // The first one was more than an hour ago now.
+        assert!(openings.may_open(start + minute * 60));
+        openings.add(start + minute * 60);
+        assert!(!openings.may_open(start + minute * 60));
     }
 }

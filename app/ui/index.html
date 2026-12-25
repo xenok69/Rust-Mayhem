@@ -264,12 +264,12 @@
           </div>
           <div class="scroll">
             <div>
-              <p class="lead">If Roblox is not open when you press Start, or closes while the macro runs, the macro opens it in your private server and carries on once the game has loaded.</p>
+              <p class="lead">If Roblox is not open when you press Start, or closes while the macro runs, the macro opens it in your private server and carries on once the game has loaded. If the macro gets stuck, it closes Roblox and does the same instead of stopping.</p>
               <div class="field">
                 <label for="server-link">Private server link</label>
                 <input id="server-link" type="text" autocomplete="off" spellcheck="false" placeholder="https://www.roblox.com/share?code=..." aria-describedby="server-error server-help">
                 <p id="server-error" role="alert"></p>
-                <p id="server-help">Leave it empty if the macro should never open Roblox. Keep the link private: people who have it may be able to join your server.</p>
+                <p id="server-help">Leave it empty if the macro should never open or close Roblox. Keep the link private: people who have it may be able to join your server.</p>
               </div>
               <div class="test">
                 <button id="server-open" class="small" type="button">Open it now</button>
@@ -284,7 +284,7 @@
                 <li>Copy the private server link and paste it here.</li>
               </ol>
               <h3>Good to know</h3>
-              <p>Roblox opens directly, without a browser, with the account you are logged in to there. To close Roblox for good, stop the macro first. If Roblox is open but you were disconnected, the macro does not rejoin.</p>
+              <p>Roblox opens directly, without a browser, with the account you are logged in to there. To close Roblox for good, stop the macro first. The macro opens Roblox up to five times an hour, and stops after that.</p>
             </div>
           </div>
         </section>
@@ -298,7 +298,7 @@
             <dl>
               <div><dt>What it reads</dt><dd>Only the picture of the Roblox window. It does not read or change the game's memory. It also notices when you click or scroll yourself, and then leaves you alone for 15 seconds.</dd></div>
               <div><dt>What it presses</dt><dd>It walks to the crate shop, clicks to buy what you switched on, and holds the space bar in between. It brings Roblox to the front when there is something to buy, and stops if you switch away while it walks or clicks. F3 stops it from any window.</dd></div>
-              <div><dt>What it opens</dt><dd>Roblox, in your private server, if you saved a link to one and Roblox is not open while the macro runs. Without a link it never opens Roblox.</dd></div>
+              <div><dt>What it opens</dt><dd>Roblox, in your private server, if you saved a link to one and Roblox is not open while the macro runs. If the macro gets stuck, it also closes Roblox first. Without a link it never opens or closes Roblox.</dd></div>
               <div><dt>Robux</dt><dd>It never spends any. Crates that cost Robux are locked, and it checks for Robux buttons before it clicks to buy.</dd></div>
               <div><dt>What it sends</dt><dd>It asks GitHub for a new version when it starts, and installs one only when you press Update. If you switch Discord on, it sends messages and screenshots of the game to the channel you chose.</dd></div>
               <div><dt>What it saves</dt><dd>Your settings, your stats and pictures of the last 10 problems, in the folder this app is in. Do not share config.json: it has your webhook link and your private server link in it.</dd></div>
